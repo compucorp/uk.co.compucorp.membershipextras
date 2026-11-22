@@ -13,6 +13,7 @@ function membershipextras_civicrm_config(&$config) {
   _membershipextras_civix_civicrm_config($config);
 
   CRM_MembershipExtras_Hook_Config_OrderCompletion::register(Civi::dispatcher());
+  Civi::dispatcher()->addListener('civi.api.prepare', ['CRM_MembershipExtras_Hook_Config_APIWrapper_SubscriptionLineItemProtector', 'preApiCall']);
 }
 
 /**
