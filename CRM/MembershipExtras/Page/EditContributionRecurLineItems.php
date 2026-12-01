@@ -423,8 +423,10 @@ class CRM_MembershipExtras_Page_EditContributionRecurLineItems extends CRM_Core_
    * @return string
    */
   private function getCurrencySymbol() {
-    $currency = $this->contribRecur['currency'] ?? CRM_Core_Config::singleton()->defaultCurrency;
-    return CRM_Core_DAO::getFieldValue('CRM_Financial_DAO_Currency', $currency, 'symbol', 'name');
+    $currency = !empty($this->contribRecur['currency']) ? $this->contribRecur['currency'] : CRM_Core_Config::singleton()->defaultCurrency;
+    $symbol = CRM_Core_DAO::getFieldValue('CRM_Financial_DAO_Currency', $currency, 'symbol', 'name');
+
+    return $symbol ?: $currency;
   }
 
   /**
