@@ -201,4 +201,116 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_BaseRenewalJobTestHelper exten
     return NULL;
   }
 
+  /**
+   * Fabricates a payment plan whose membership ended a month ago, so it is
+   * due for renewal.
+   *
+   * @param string $frequency
+   *   'Monthly' for a multiple instalments plan or 'Yearly' for a single
+   *   instalment one.
+   *
+   * @return array
+   */
+  protected function fabricateDuePaymentPlan($frequency) {
+    $paymentPlanMembershipOrder = new CRM_MembershipExtras_Test_Entity_PaymentPlanMembershipOrder();
+    $paymentPlanMembershipOrder->membershipStartDate = date('Y-m-d', strtotime('-2 year -1 month'));
+    $paymentPlanMembershipOrder->paymentPlanFrequency = $frequency;
+    $paymentPlanMembershipOrder->paymentPlanStatus = 'Completed';
+    $paymentPlanMembershipOrder->lineItems[] = [
+      'entity_table' => 'civicrm_membership',
+      'price_field_id' => $this->testRollingMembershipTypePriceFieldValue['price_field_id'],
+      'price_field_value_id' => $this->testRollingMembershipTypePriceFieldValue['id'],
+      'label' => $this->testRollingMembershipType['name'],
+      'qty' => 1,
+      'unit_price' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'line_total' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'financial_type_id' => 'Member Dues',
+      'non_deductible_amount' => 0,
+    ];
+
+    return CRM_MembershipExtras_Test_Fabricator_PaymentPlanOrder::fabricate($paymentPlanMembershipOrder);
+  }
+
+  /**
+   * Makes the membership lines of the given payment plan point to a
+   * membership that does not exist, as happens when the membership is deleted
+   * while the plan is still set to auto-renew.
+   *
+   * @param int $paymentPlanID
+   */
+  protected function pointPaymentPlanLinesToDeletedMembership($paymentPlanID) {
+    $deletedMembershipID = (int) CRM_Core_DAO::singleValueQuery('SELECT COALESCE(MAX(id), 0) + 1000 FROM civicrm_membership');
+
+    CRM_Core_DAO::executeQuery("
+      UPDATE civicrm_line_item cli
+      INNER JOIN membershipextras_subscription_line msl ON msl.line_item_id = cli.id
+         SET cli.entity_id = %1
+       WHERE msl.contribution_recur_id = %2
+         AND cli.entity_table = 'civicrm_membership'
+    ", [
+      1 => [$deletedMembershipID, 'Integer'],
+      2 => [$paymentPlanID, 'Integer'],
+    ]);
+
+    return $deletedMembershipID;
+  }
+
+  /**
+   * Runs the given renewal job and returns the message of the exception it
+   * throws, or NULL if it does not throw.
+   *
+   * @param \CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan $renewalJob
+   *
+   * @return string|null
+   */
+  protected function runRenewalJobAndGetErrorMessage($renewalJob) {
+    try {
+      $renewalJob->run();
+    }
+    catch (CRM_Core_Exception $e) {
+      return $e->getMessage();
+    }
+
+    return NULL;
+  }
+
+  /**
+   * Asserts the given payment plan is not among the failures reported by a
+   * renewal job run. Other plans in the database may still fail, so the test
+   * only checks its own plan.
+   *
+   * @param int $paymentPlanID
+   * @param string|null $errorMessage
+   *   As returned by runRenewalJobAndGetErrorMessage().
+   */
+  protected function assertPaymentPlanNotInRenewalErrors($paymentPlanID, $errorMessage) {
+    $this->assertStringNotContainsString("Recurring contribution ID {$paymentPlanID}:", (string) $errorMessage);
+  }
+
+  /**
+   * Creates the offline renewal queue with error mode 'abort', as sites that
+   * ran the renewal job before this mode was changed have it stored in
+   * civicrm_queue. Civi::queue() keeps loading that stored mode.
+   */
+  protected function createOfflineRenewalQueueInAbortMode() {
+    Civi::queue('membershipextras_offline_renewal', [
+      'type' => 'Sql',
+      'error' => 'abort',
+      'reset' => TRUE,
+    ]);
+    // A stored row keeps its own mode over the one passed above, so it is
+    // set explicitly.
+    \Civi\Api4\Queue::update(FALSE)
+      ->addWhere('name', '=', 'membershipextras_offline_renewal')
+      ->addValue('error', 'abort')
+      ->execute();
+
+    $storedErrorMode = \Civi\Api4\Queue::get(FALSE)
+      ->addSelect('error')
+      ->addWhere('name', '=', 'membershipextras_offline_renewal')
+      ->execute()
+      ->first();
+    $this->assertEquals('abort', $storedErrorMode['error'] ?? NULL);
+  }
+
 }

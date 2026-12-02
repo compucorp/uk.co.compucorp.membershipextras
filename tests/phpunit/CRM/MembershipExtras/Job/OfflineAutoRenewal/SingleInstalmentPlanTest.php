@@ -1160,4 +1160,99 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
     return $lineItems;
   }
 
+  public function testFailingPlanDoesNotStopRenewalOfPlansAfterIt() {
+    $this->createOfflineRenewalQueueInAbortMode();
+    $failingPaymentPlan = $this->fabricateDuePaymentPlan('Yearly');
+    $this->pointPaymentPlanLinesToDeletedMembership($failingPaymentPlan['id']);
+    $healthyPaymentPlan = $this->fabricateDuePaymentPlan('Yearly');
+
+    $errorMessage = $this->runRenewalJobAndGetErrorMessage(new SingleInstalmentRenewalJob());
+
+    $this->assertTrue($this->isPaymentPlanMembershipRenewed($healthyPaymentPlan['id'], '-1 month -1 day'));
+    $this->assertStringContainsString("Recurring contribution ID {$failingPaymentPlan['id']}:", $errorMessage);
+    $this->assertPaymentPlanNotInRenewalErrors($healthyPaymentPlan['id'], $errorMessage);
+  }
+
+  public function testRenewalOfPlanWithNoMembershipLinesEndsLinesOnThePeriodBoundary() {
+    $nextContributionDate = date('Y-m-d', strtotime('+10 days'));
+    $paymentPlanMembershipOrder = new PaymentPlanMembershipOrder();
+    $paymentPlanMembershipOrder->membershipStartDate = date('Y-m-d', strtotime('-2 year -1 month'));
+    $paymentPlanMembershipOrder->nextContributionDate = $nextContributionDate;
+    $paymentPlanMembershipOrder->paymentPlanFrequency = 'Yearly';
+    $paymentPlanMembershipOrder->paymentPlanStatus = 'Completed';
+    $paymentPlanMembershipOrder->lineItems[] = [
+      'entity_table' => 'civicrm_membership',
+      'price_field_id' => $this->testRollingMembershipTypePriceFieldValue['price_field_id'],
+      'price_field_value_id' => $this->testRollingMembershipTypePriceFieldValue['id'],
+      'label' => $this->testRollingMembershipType['name'],
+      'qty' => 1,
+      'unit_price' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'line_total' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'financial_type_id' => 'Member Dues',
+      'non_deductible_amount' => 0,
+    ];
+    $paymentPlan = PaymentPlanOrderFabricator::fabricate($paymentPlanMembershipOrder);
+
+    // Turns the subscription line into a donation line on the default
+    // contribution amount price field, so the plan has no membership lines.
+    CRM_Core_DAO::executeQuery("
+      UPDATE civicrm_line_item cli
+      INNER JOIN membershipextras_subscription_line msl ON msl.line_item_id = cli.id
+         SET cli.entity_table = 'civicrm_contribution_recur', cli.entity_id = %1,
+             cli.price_field_id = 1, cli.price_field_value_id = 1
+       WHERE msl.contribution_recur_id = %1
+    ", [1 => [$paymentPlan['id'], 'Integer']]);
+
+    $errorMessage = $this->runRenewalJobAndGetErrorMessage(new SingleInstalmentRenewalJob());
+
+    $this->assertPaymentPlanNotInRenewalErrors($paymentPlan['id'], $errorMessage);
+    $lines = civicrm_api3('ContributionRecurLineItem', 'get', [
+      'sequential' => 1,
+      'contribution_recur_id' => $paymentPlan['id'],
+      'is_removed' => 0,
+      'options' => ['limit' => 0],
+    ])['values'];
+    $endedLines = array_values(array_filter($lines, fn($line) => !empty($line['end_date'])));
+    $currentLines = array_values(array_filter($lines, fn($line) => empty($line['end_date'])));
+    $this->assertCount(1, $endedLines);
+    $this->assertCount(1, $currentLines);
+    $this->assertEquals(date('Y-m-d', strtotime($nextContributionDate . ' -1 day')), date('Y-m-d', strtotime($endedLines[0]['end_date'])));
+    $this->assertEquals($nextContributionDate, date('Y-m-d', strtotime($currentLines[0]['start_date'])));
+  }
+
+  public function testPlanWithNoLiveMembershipIsNotRenewedAgainWithinThePeriodAfterItsLastRenewal() {
+    $paymentPlan = $this->fabricateDuePaymentPlan('Yearly');
+    $this->pointPaymentPlanLinesToDeletedMembership($paymentPlan['id']);
+
+    // Simulates a previous renewal: it ends the lines of the period it
+    // renewed, and leaves the lines of the new period without an end date.
+    // The ended line needs its own line item, since a plan can link a line
+    // item only once.
+    $endedLineItem = CRM_MembershipExtras_Test_Fabricator_LineItem::fabricate([
+      'entity_table' => 'civicrm_contribution_recur',
+      'entity_id' => $paymentPlan['id'],
+      'price_field_id' => $this->testRollingMembershipTypePriceFieldValue['price_field_id'],
+      'price_field_value_id' => $this->testRollingMembershipTypePriceFieldValue['id'],
+      'label' => $this->testRollingMembershipType['name'],
+      'qty' => 1,
+      'unit_price' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'line_total' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'financial_type_id' => 'Member Dues',
+      'non_deductible_amount' => 0,
+    ]);
+    CRM_MembershipExtras_Test_Fabricator_RecurringLineItem::fabricate([
+      'contribution_recur_id' => $paymentPlan['id'],
+      'line_item_id' => $endedLineItem['id'],
+      'start_date' => date('Y-m-d', strtotime('-1 year')),
+      'end_date' => date('Y-m-d', strtotime('-1 day')),
+      'auto_renew' => 1,
+    ]);
+    $contributionCountBefore = count($this->getPaymentPlanContributions($paymentPlan['id']));
+
+    $errorMessage = $this->runRenewalJobAndGetErrorMessage(new SingleInstalmentRenewalJob());
+
+    $this->assertPaymentPlanNotInRenewalErrors($paymentPlan['id'], $errorMessage);
+    $this->assertCount($contributionCountBefore, $this->getPaymentPlanContributions($paymentPlan['id']));
+  }
+
 }
