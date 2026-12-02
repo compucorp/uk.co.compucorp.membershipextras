@@ -1160,4 +1160,50 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
     return $lineItems;
   }
 
+  public function testFailingPlanDoesNotStopRenewalOfPlansAfterIt() {
+    $failingPaymentPlan = $this->fabricateDuePaymentPlan('Yearly');
+    $this->pointPaymentPlanLinesToDeletedMembership($failingPaymentPlan['id']);
+    $healthyPaymentPlan = $this->fabricateDuePaymentPlan('Yearly');
+
+    $errorMessage = $this->runRenewalJobAndGetErrorMessage(new SingleInstalmentRenewalJob());
+
+    $this->assertTrue($this->isPaymentPlanMembershipRenewed($healthyPaymentPlan['id'], '-1 month -1 day'));
+    $this->assertStringContainsString("Recurring contribution ID {$failingPaymentPlan['id']}:", $errorMessage);
+  }
+
+  public function testPlanWithNoLiveMembershipIsNotRenewedAgainWithinThePeriodAfterItsLastRenewal() {
+    $paymentPlan = $this->fabricateDuePaymentPlan('Yearly');
+    $this->pointPaymentPlanLinesToDeletedMembership($paymentPlan['id']);
+
+    // Simulates a previous renewal: it ends the lines of the period it
+    // renewed, and leaves the lines of the new period without an end date.
+    // The ended line needs its own line item, since a plan can link a line
+    // item only once.
+    $endedLineItem = CRM_MembershipExtras_Test_Fabricator_LineItem::fabricate([
+      'entity_table' => 'civicrm_contribution_recur',
+      'entity_id' => $paymentPlan['id'],
+      'price_field_id' => $this->testRollingMembershipTypePriceFieldValue['price_field_id'],
+      'price_field_value_id' => $this->testRollingMembershipTypePriceFieldValue['id'],
+      'label' => $this->testRollingMembershipType['name'],
+      'qty' => 1,
+      'unit_price' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'line_total' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'financial_type_id' => 'Member Dues',
+      'non_deductible_amount' => 0,
+    ]);
+    CRM_MembershipExtras_Test_Fabricator_RecurringLineItem::fabricate([
+      'contribution_recur_id' => $paymentPlan['id'],
+      'line_item_id' => $endedLineItem['id'],
+      'start_date' => date('Y-m-d', strtotime('-1 year')),
+      'end_date' => date('Y-m-d', strtotime('-1 day')),
+      'auto_renew' => 1,
+    ]);
+    $contributionCountBefore = count($this->getPaymentPlanContributions($paymentPlan['id']));
+
+    $errorMessage = $this->runRenewalJobAndGetErrorMessage(new SingleInstalmentRenewalJob());
+
+    $this->assertPaymentPlanNotInRenewalErrors($paymentPlan['id'], $errorMessage);
+    $this->assertCount($contributionCountBefore, $this->getPaymentPlanContributions($paymentPlan['id']));
+  }
+
 }

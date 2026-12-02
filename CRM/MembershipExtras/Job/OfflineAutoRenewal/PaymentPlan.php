@@ -1,5 +1,7 @@
 <?php
 
+use Civi\Api4\Contribution;
+use Civi\Api4\Membership;
 use Civi\Api4\UserJob;
 use CRM_MembershipExtras_Service_MoneyUtilities as MoneyUtilities;
 use CRM_MembershipExtras_Service_MembershipEndDateCalculator as MembershipEndDateCalculator;
@@ -131,6 +133,16 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
   protected $autoUpgradableMembershipCheckService;
 
   /**
+   * Failed renewals of the current run, keyed by recurring contribution ID.
+   *
+   * Queue tasks run through a static callback, so failures are collected here
+   * to let run() report them once the queue has been processed.
+   *
+   * @var array
+   */
+  protected static $failedRenewals = [];
+
+  /**
    * CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan constructor.
    */
   public function __construct() {
@@ -220,14 +232,15 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
    * @throws \CRM_Core_Exception
    */
   public function run() {
-    $exceptions = [];
+    self::$failedRenewals = [];
     $paymentPlans = $this->getRecurringContributions();
 
-    // Create timestamped queue
+    // A failing plan must not stop the renewal of the plans queued after it,
+    // so failed items are logged and dropped instead of aborting the queue.
     $queueName = $this->queueName;
     $queue = \Civi::queue($queueName, [
       'type'   => 'Sql',
-      'error'  => 'abort',
+      'error'  => 'delete',
       'reset'  => TRUE,
     ]);
 
@@ -250,7 +263,29 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
       $this->executeQueue($queue);
     }
 
+    $this->throwIfAnyRenewalFailed();
+
     return TRUE;
+  }
+
+  /**
+   * Throws an exception listing the plans that failed to renew in this run,
+   * so the scheduled job is recorded as a failure instead of a success.
+   *
+   * @throws \CRM_Core_Exception
+   */
+  private function throwIfAnyRenewalFailed() {
+    if (empty(self::$failedRenewals)) {
+      return;
+    }
+
+    $failures = [];
+    foreach (self::$failedRenewals as $recurContributionID => $errorMessage) {
+      $failures[] = "Recurring contribution ID {$recurContributionID}: {$errorMessage}";
+    }
+    self::$failedRenewals = [];
+
+    throw new CRM_Core_Exception(count($failures) . " payment plan(s) failed to renew:\n" . implode("\n", $failures));
   }
 
   /**
@@ -279,9 +314,11 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
    */
   public static function processRenewalTask(\CRM_Queue_TaskContext $ctx, $recurContribution) {
     $startTime = microtime(TRUE);
+    $recurContributionID = $recurContribution['contribution_recur_id'];
+    $transaction = NULL;
 
     try {
-      $ctx->log->info("Starting renewal for recurring contribution ID: {$recurContribution['contribution_recur_id']}");
+      $ctx->log->info("Starting renewal for recurring contribution ID: {$recurContributionID}");
 
       // Create new instance of the calling class to handle renewal
       $calledClass = get_called_class();
@@ -289,28 +326,32 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
 
       $transaction = new CRM_Core_Transaction();
 
-      try {
-        $processor->setCurrentRecurringContribution($recurContribution['contribution_recur_id']);
-        $processor->setLastContribution();
-        $processor->renew();
-        $processor->dispatchMembershipRenewalHook();
+      $processor->setCurrentRecurringContribution($recurContributionID);
+      $processor->setLastContribution();
+      $processor->renew();
+      $processor->dispatchMembershipRenewalHook();
 
-        $transaction->commit();
+      $transaction->commit();
 
-        $executionTime = (microtime(TRUE) - $startTime);
-        $ctx->log->info("Successfully renewed recurring contribution ID: {$recurContribution['contribution_recur_id']} in {$executionTime} seconds");
-
-        return TRUE;
-      }
-      catch (Exception $e) {
-        $transaction->rollback();
-        throw $e;
-      }
-    }
-    catch (Exception $e) {
       $executionTime = (microtime(TRUE) - $startTime);
-      $errorMessage = "Failed to renew recurring contribution ID: {$recurContribution['contribution_recur_id']} after {$executionTime} seconds - Error: {$e->getMessage()}";
+      $ctx->log->info("Successfully renewed recurring contribution ID: {$recurContributionID} in {$executionTime} seconds");
+
+      return TRUE;
+    }
+    catch (\Throwable $e) {
+      // Catch PHP errors as well as exceptions: an uncaught \Error would leave
+      // the transaction to be committed by its destructor, saving a half-done
+      // renewal.
+      if ($transaction) {
+        $transaction->rollback();
+      }
+
+      $executionTime = (microtime(TRUE) - $startTime);
+      $errorMessage = "Failed to renew recurring contribution ID: {$recurContributionID} after {$executionTime} seconds - Error: {$e->getMessage()}";
       $ctx->log->err($errorMessage);
+      \Civi::log()->error($errorMessage, ['exception' => $e]);
+
+      self::$failedRenewals[$recurContributionID] = $e->getMessage();
 
       return FALSE;
     }
@@ -372,12 +413,17 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
    * Sets $lastContribution
    */
   private function setLastContribution() {
-    $contribution = civicrm_api3('Contribution', 'get', [
-      'sequential' => 1,
-      'return' => ['id'],
-      'contribution_recur_id' => $this->currentRecurContributionID,
-      'options' => ['limit' => 1, 'sort' => 'id DESC'],
-    ])['values'][0];
+    $contribution = Contribution::get(FALSE)
+      ->addSelect('id')
+      ->addWhere('contribution_recur_id', '=', $this->currentRecurContributionID)
+      ->addOrderBy('id', 'DESC')
+      ->setLimit(1)
+      ->execute()
+      ->first();
+
+    if (!is_array($contribution) || empty($contribution['id'])) {
+      throw new CRM_Core_Exception("Payment plan {$this->currentRecurContributionID} has no contributions, so it cannot be renewed.");
+    }
 
     $softContribution = civicrm_api3('ContributionSoft', 'get', [
       'sequential' => 1,
@@ -489,9 +535,7 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
    */
   private function getMembershipMinimumFeeFromLineItem($lineItem, $priceFieldValue) {
     if ($lineItem['entity_table'] == 'civicrm_membership') {
-      $membershipTypeID = civicrm_api3('Membership', 'getsingle', [
-        'id' => $lineItem['entity_id'],
-      ])['membership_type_id'];
+      $membershipTypeID = $this->getLineItemMembershipTypeID($lineItem);
     }
     else {
       $membershipTypeID = $priceFieldValue['membership_type_id'];
@@ -505,6 +549,35 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
     (new CalculateMembershipMinimumFeeHook($membershipTypes, $contactId ?? NULL))->dispatch();
 
     return $membershipTypes[0]->minimum_fee;
+  }
+
+  /**
+   * Obtains the membership type of the membership the given line item
+   * points to, failing with a clear message if that membership was deleted.
+   *
+   * @param array $lineItem
+   *   Must contain 'id' and 'entity_id' (the membership ID).
+   *
+   * @return int
+   *
+   * @throws \CRM_Core_Exception
+   */
+  protected function getLineItemMembershipTypeID($lineItem) {
+    if (empty($lineItem['entity_id'])) {
+      throw new CRM_Core_Exception("Line item {$lineItem['id']} of payment plan {$this->currentRecurContributionID} is not linked to a membership.");
+    }
+
+    $membership = Membership::get(FALSE)
+      ->addSelect('membership_type_id')
+      ->addWhere('id', '=', $lineItem['entity_id'])
+      ->execute()
+      ->first();
+
+    if (!is_array($membership) || empty($membership['membership_type_id'])) {
+      throw new CRM_Core_Exception("Line item {$lineItem['id']} of payment plan {$this->currentRecurContributionID} points to membership {$lineItem['entity_id']}, which no longer exists.");
+    }
+
+    return $membership['membership_type_id'];
   }
 
   /**
@@ -622,9 +695,9 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
       $existingMembershipID = $this->getExistingMembershipForLineItem($lineItem, $priceFieldValue);
 
       if ($existingMembershipID) {
-        $currentMembershipTypeId = civicrm_api3('Membership', 'getvalue', [
-          'return' => 'membership_type_id',
-          'id' => $existingMembershipID,
+        $currentMembershipTypeId = $this->getLineItemMembershipTypeID([
+          'id' => $lineItem['id'],
+          'entity_id' => $existingMembershipID,
         ]);
       }
 

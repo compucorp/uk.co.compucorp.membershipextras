@@ -1222,4 +1222,52 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultiInstalmentPlanTest extend
     ]);
   }
 
+  public function testFailingPlanDoesNotStopRenewalOfPlansAfterIt() {
+    $failingPaymentPlan = $this->fabricateDuePaymentPlan('Monthly');
+    $this->pointPaymentPlanLinesToDeletedMembership($failingPaymentPlan['id']);
+    $healthyPaymentPlan = $this->fabricateDuePaymentPlan('Monthly');
+
+    $errorMessage = $this->runRenewalJobAndGetErrorMessage(new MultipleInstalmentRenewalJob());
+
+    $this->assertTrue($this->isPaymentPlanMembershipRenewed($healthyPaymentPlan['id'], '-1 month -1 day'));
+    $this->assertStringContainsString("Recurring contribution ID {$failingPaymentPlan['id']}:", $errorMessage);
+    $this->assertStringNotContainsString("Recurring contribution ID {$healthyPaymentPlan['id']}:", $errorMessage);
+  }
+
+  public function testRenewalOfPlanWithDeletedMembershipFailsWithClearMessage() {
+    $paymentPlan = $this->fabricateDuePaymentPlan('Monthly');
+    $deletedMembershipID = $this->pointPaymentPlanLinesToDeletedMembership($paymentPlan['id']);
+
+    $errorMessage = $this->runRenewalJobAndGetErrorMessage(new MultipleInstalmentRenewalJob());
+
+    $this->assertStringContainsString("points to membership {$deletedMembershipID}, which no longer exists", $errorMessage);
+  }
+
+  public function testRenewalOfPlanWithNoContributionsFailsWithClearMessage() {
+    $paymentPlan = $this->fabricateDuePaymentPlan('Monthly');
+    \Civi\Api4\Contribution::delete(FALSE)
+      ->addWhere('contribution_recur_id', '=', $paymentPlan['id'])
+      ->execute();
+
+    $errorMessage = $this->runRenewalJobAndGetErrorMessage(new MultipleInstalmentRenewalJob());
+
+    $this->assertStringContainsString("Payment plan {$paymentPlan['id']} has no contributions", $errorMessage);
+  }
+
+  public function testPlanWithNoLiveMembershipIsNotRenewedBeforeItsNextScheduledContributionDate() {
+    $paymentPlan = $this->fabricateDuePaymentPlan('Monthly');
+    $this->pointPaymentPlanLinesToDeletedMembership($paymentPlan['id']);
+    // The extension's ContributionRecur pre hook drops any API update to this
+    // field, so it is set directly, as PaymentPlanNextContributionDate does.
+    CRM_Core_DAO::executeQuery('UPDATE civicrm_contribution_recur SET next_sched_contribution_date = %1 WHERE id = %2', [
+      1 => [date('Y-m-d', strtotime('+1 month')), 'String'],
+      2 => [$paymentPlan['id'], 'Integer'],
+    ]);
+
+    $errorMessage = $this->runRenewalJobAndGetErrorMessage(new MultipleInstalmentRenewalJob());
+
+    $this->assertPaymentPlanNotInRenewalErrors($paymentPlan['id'], $errorMessage);
+    $this->assertEmpty($this->getTheNewRecurContributionIdFromCurrentOne($paymentPlan['id']));
+  }
+
 }

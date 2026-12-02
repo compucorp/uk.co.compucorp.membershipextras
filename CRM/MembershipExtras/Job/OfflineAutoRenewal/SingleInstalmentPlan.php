@@ -37,7 +37,9 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlan extends C
    * (*) next_run_date corresponds to either maximum end date of all line items
    * related to the recurring contribution + 1 period, or the start date of the
    * recurring contribution + 1 period, if there are no line items with end
-   * dates.
+   * dates. The maximum end date is taken from all the plan's lines, including
+   * the ones ended by previous renewals, since the lines of the current period
+   * have no end date.
    *
    * @return array
    */
@@ -46,35 +48,32 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlan extends C
     $cancelledStatusID = $this->recurContributionStatusesNameMap['Cancelled'];
     $daysToRenewInAdvance = $this->daysToRenewInAdvance;
 
+    // Latest end date across all the plan's lines, including the ones ended by
+    // previous renewals, which the WHERE clause below filters out.
+    $lastEndDate = "(
+      SELECT MAX(last_period.end_date)
+        FROM membershipextras_subscription_line last_period
+       WHERE last_period.contribution_recur_id = ccr.id
+         AND last_period.is_removed = 0
+    )";
+
     $query = "
       SELECT ccr.id as contribution_recur_id, ccr.installments,
         CASE
           WHEN frequency_unit = 'day' THEN DATE_ADD(
-            CASE
-              WHEN MAX(msl.end_date) IS NULL THEN ccr.start_date
-              ELSE MAX(msl.end_date)
-            END,
+            COALESCE({$lastEndDate}, ccr.start_date),
             INTERVAL frequency_interval DAY
           )
           WHEN frequency_unit = 'week' THEN DATE_ADD(
-            CASE
-              WHEN MAX(msl.end_date) IS NULL THEN ccr.start_date
-              ELSE MAX(msl.end_date)
-            END,
+            COALESCE({$lastEndDate}, ccr.start_date),
             INTERVAL frequency_interval WEEK
           )
           WHEN frequency_unit = 'month' THEN DATE_ADD(
-            CASE
-              WHEN MAX(msl.end_date) IS NULL THEN ccr.start_date
-              ELSE MAX(msl.end_date)
-            END,
+            COALESCE({$lastEndDate}, ccr.start_date),
             INTERVAL frequency_interval MONTH
           )
           WHEN frequency_unit = 'year' THEN DATE_ADD(
-            CASE
-              WHEN MAX(msl.end_date) IS NULL THEN ccr.start_date
-              ELSE MAX(msl.end_date)
-            END,
+            COALESCE({$lastEndDate}, ccr.start_date),
             INTERVAL frequency_interval YEAR
           )
         END AS next_run_date
