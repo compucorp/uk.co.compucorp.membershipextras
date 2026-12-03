@@ -29,7 +29,7 @@ var nextPeriodMembershipTypes = {$nextPeriodMembershipTypes|@json_encode};
         <td>{$currentItem.label}</td>
         <td>{$currentItem.financial_type}</td>
         <td>{if !empty($currentItem.tax_rate)}{$currentItem.tax_rate} %{else}N/A{/if}</td>
-        <td>{$currentItem.line_total|crmMoney}</td>
+        <td>{$currentItem.line_total|crmMoney:$recurringContribution.currency}</td>
         <td>
           <a class="remove-next-period-line-button">
             <span><i class="crm-i fa-trash"></i></span>
@@ -106,11 +106,11 @@ var nextPeriodMembershipTypes = {$nextPeriodMembershipTypes|@json_encode};
     </tr>
     <tr>
       <td class="contriTotalLeft right">{ts}Untaxed Amount:{/ts}</td>
-      <td>{$subTotal|crmMoney}</td>
+      <td>{$subTotal|crmMoney:$recurringContribution.currency}</td>
     </tr>
     <tr>
       <td class="contriTotalLeft right">{ts}Tax:{/ts}</td>
-      <td>{$taxTotal|crmMoney}</td>
+      <td>{$taxTotal|crmMoney:$recurringContribution.currency}</td>
     </tr>
     <tr>
       <td colspan="2">
@@ -119,7 +119,7 @@ var nextPeriodMembershipTypes = {$nextPeriodMembershipTypes|@json_encode};
     </tr>
     <tr>
       <td class="contriTotalLeft right">{ts}Total per Installment:{/ts}</td>
-      <td>{$installmentTotal|crmMoney}</td>
+      <td>{$installmentTotal|crmMoney:$recurringContribution.currency}</td>
     </tr>
   </table>
 </div>
