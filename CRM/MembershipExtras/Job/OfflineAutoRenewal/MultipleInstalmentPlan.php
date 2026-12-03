@@ -26,6 +26,11 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultipleInstalmentPlan extends
    * - is active
    * - has at least one autorenewal subscription line item
    * - End date of at least one membership is equal to or smaller than today (with 'days to renew in advance' setting in mind)
+   * - Or, if no line has a live membership, the day before the plan's next
+   *   scheduled contribution date (ie. the last day of the current period)
+   *   is equal to or smaller than today (with 'days to renew in advance'
+   *   setting in mind). Without this date check, such plans would be picked
+   *   on every run.
    *
    * @return array
    */
@@ -54,6 +59,10 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultipleInstalmentPlan extends
           OR (
             COUNT(cm.id) = 0
             AND COUNT(msl.id) > 0
+            AND (
+              MAX(ccr.next_sched_contribution_date) IS NULL
+              OR DATE_SUB(DATE(MAX(ccr.next_sched_contribution_date)), INTERVAL 1 DAY) <= DATE_ADD(CURDATE(), INTERVAL {$daysToRenewInAdvance} DAY)
+            )
           )
     ";
     $recurContributions = CRM_Core_DAO::executeQuery($query);
