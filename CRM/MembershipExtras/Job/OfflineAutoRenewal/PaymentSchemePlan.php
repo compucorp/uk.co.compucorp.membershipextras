@@ -24,12 +24,26 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentSchemePlan extends CRM_
    * instalments they have. The rest of the conditions
    * are similar to the ones in MultipleInstalmentPlan class.
    *
+   * If no auto-renewable line has a live membership, the plan is due when the
+   * latest end date of the memberships on its current lines, including the
+   * non-renewable ones, is equal to or smaller than today (with 'days to
+   * renew in advance' setting in mind). Without this date check, such plans
+   * would be picked on every run.
+   *
+   * If none of the plan's current lines has a live membership (eg. they were
+   * all deleted), there is no date to go on, so the plan is picked straight
+   * away. A successful renewal makes the plan inactive, so it is not picked
+   * again. A failing one is rolled back and listed in the job's failure
+   * report on each run until the plan is fixed, rather than being skipped
+   * without any error.
+   *
    * @return array
    */
   protected function getRecurringContributions() {
     $supportedPaymentProcessorsIDs = implode(',', $this->supportedPaymentProcessorIDs);
     $cancelledStatusID = $this->recurContributionStatusesNameMap['Cancelled'];
     $daysToRenewInAdvance = $this->daysToRenewInAdvance;
+    $latestCurrentMembershipEndDate = $this->getLatestCurrentMembershipEndDateSubquery();
 
     $query = "
       SELECT ccr.id as contribution_recur_id, ccr.installments, ppea.payment_scheme_id
@@ -50,6 +64,10 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentSchemePlan extends CRM_
           OR (
             COUNT(cm.id) = 0
             AND COUNT(msl.id) > 0
+            AND COALESCE(
+              {$latestCurrentMembershipEndDate},
+              CURDATE()
+            ) <= DATE_ADD(CURDATE(), INTERVAL {$daysToRenewInAdvance} DAY)
           )
     ";
     $recurContributions = CRM_Core_DAO::executeQuery($query);

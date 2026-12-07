@@ -1,5 +1,6 @@
 <?php
 
+use Civi\Api4\Membership;
 use CRM_MembershipExtras_SelectValues_AutoMembershipUpgradeRules_TriggerDateType as TriggerDateType;
 use CRM_MembershipExtras_SelectValues_AutoMembershipUpgradeRules_PeriodUnit as PeriodUnit;
 
@@ -41,12 +42,25 @@ class CRM_MembershipExtras_Service_AutoUpgradableMembershipChecker {
    *
    * @return int|NULL
    *   The membership type id that the membership
-   *   will be upgraded to.
+   *   will be upgraded to, or NULL if it will not
+   *   be upgraded or no longer exists.
    */
   public function calculateMembershipTypeToUpgradeTo($membershipId) {
-    $membership = civicrm_api3('Membership', 'getsingle', [
-      'id' => $membershipId,
-    ]);
+    if (empty($membershipId)) {
+      return NULL;
+    }
+
+    $membership = Membership::get(FALSE)
+      ->addSelect('membership_type_id', 'join_date', 'start_date', 'end_date', 'contact_id')
+      ->addWhere('id', '=', $membershipId)
+      ->execute()
+      ->first();
+
+    // A deleted membership cannot be upgraded. Callers that need the
+    // membership to exist are expected to check it themselves.
+    if (!is_array($membership) || empty($membership)) {
+      return NULL;
+    }
 
     foreach ($this->membershipUpgradeRules as $membershipUpgradeRule) {
       if ($membershipUpgradeRule['from_membership_type_id'] != $membership['membership_type_id']) {
@@ -112,7 +126,7 @@ class CRM_MembershipExtras_Service_AutoUpgradableMembershipChecker {
   private function checkIfMemberInFilterGroup($contactId, $filterGroupId) {
     // smart group contacts are stored in civicrm_group_contact_cache table
     // which has no API, so we are forced to use an SQL query here.
-    $query = "SELECT id FROM civicrm_group_contact WHERE contact_id = %1 AND group_id = %2 UNION 
+    $query = "SELECT id FROM civicrm_group_contact WHERE contact_id = %1 AND group_id = %2 UNION
                   SELECT id FROM civicrm_group_contact_cache WHERE contact_id = %1 AND group_id = %2";
     $result = CRM_Core_DAO::executeQuery($query, [
       1 => [$contactId, 'Integer'],

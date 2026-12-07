@@ -26,6 +26,18 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultipleInstalmentPlan extends
    * - is active
    * - has at least one autorenewal subscription line item
    * - End date of at least one membership is equal to or smaller than today (with 'days to renew in advance' setting in mind)
+   * - Or, if no auto-renewable line has a live membership, the end date of
+   *   the current period is equal to or smaller than today (with 'days to
+   *   renew in advance' setting in mind). The end of the period is the latest
+   *   end date of the memberships on the plan's current lines, including the
+   *   non-renewable ones, or else the day before the next scheduled
+   *   contribution date. Without this date check, such plans would be picked
+   *   on every run.
+   * - If neither date is set, there is no date to go on, so the plan is
+   *   picked straight away. A successful renewal makes the plan inactive, so
+   *   it is not picked again. A failing one is rolled back and listed in the
+   *   job's failure report on each run until the plan is fixed, rather than
+   *   being skipped without any error.
    *
    * @return array
    */
@@ -33,6 +45,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultipleInstalmentPlan extends
     $supportedPaymentProcessorsIDs = implode(',', $this->supportedPaymentProcessorIDs);
     $cancelledStatusID = $this->recurContributionStatusesNameMap['Cancelled'];
     $daysToRenewInAdvance = $this->daysToRenewInAdvance;
+    $latestCurrentMembershipEndDate = $this->getLatestCurrentMembershipEndDateSubquery();
 
     $query = "
       SELECT ccr.id as contribution_recur_id, ccr.installments
@@ -54,6 +67,11 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultipleInstalmentPlan extends
           OR (
             COUNT(cm.id) = 0
             AND COUNT(msl.id) > 0
+            AND COALESCE(
+              {$latestCurrentMembershipEndDate},
+              DATE_SUB(DATE(MAX(ccr.next_sched_contribution_date)), INTERVAL 1 DAY),
+              CURDATE()
+            ) <= DATE_ADD(CURDATE(), INTERVAL {$daysToRenewInAdvance} DAY)
           )
     ";
     $recurContributions = CRM_Core_DAO::executeQuery($query);
