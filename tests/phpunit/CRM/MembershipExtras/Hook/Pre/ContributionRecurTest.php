@@ -162,7 +162,7 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecurTest extends BaseHeadlessTe
   /**
    * @dataProvider paymentCompletionMethodProvider
    */
-  public function testCompletingLastPaymentKeepsNextDateOnTwelveInstalmentPlan($completionMethod) {
+  public function testCompletingLastPaymentKeepsNextDateAndCompletesTwelveInstalmentPlan($completionMethod) {
     $nextDate = date('Y-m-d', strtotime('+1 year'));
     $paymentPlan = $this->createPaymentPlan('Monthly', $nextDate);
     $contributionIds = $this->getContributionIds($paymentPlan['id']);
@@ -172,6 +172,7 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecurTest extends BaseHeadlessTe
     $this->completePayment($contributionIds[11], $completionMethod);
 
     $this->assertNextScheduledContributionDate($nextDate, $paymentPlan['id']);
+    $this->assertPaymentPlanStatus('Completed', $paymentPlan['id']);
   }
 
   public function paymentCompletionMethodProvider() {
