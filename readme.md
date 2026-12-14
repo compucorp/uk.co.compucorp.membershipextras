@@ -41,10 +41,12 @@ You can get the bleeding edge version of the extension by downloading [the repos
 Also, the repository of our webform companion Drupal module is [here](https://github.com/compucorp/webform_civicrm_membership_extras).
 
 #### Running the tests
-The PHPUnit tests are headless and need a CiviCRM site with this extension enabled and a separate, empty test database. The `Tests` workflow in `.github/workflows/tests.yml` builds one with buildkit:
+The PHPUnit tests are headless and need a CiviCRM site with this extension enabled and a separate, empty test database. The `Tests` workflow in `.github/workflows/tests.yml` builds one with buildkit, applies the Compuco patches from the `6.4.1-patches` branch of [compucorp/civicrm-core](https://github.com/compucorp/civicrm-core), and then runs:
 
 ```bash
 civibuild create drupal-clean --civi-ver 6.4.1 --cms-ver 7.100 --web-root $PWD/site
+cd site/web/sites/all/modules/civicrm/tools/extensions
+git clone https://github.com/compucorp/uk.co.compucorp.membershipextras.git
 cv en uk.co.compucorp.membershipextras
 ```
 
