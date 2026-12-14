@@ -8,7 +8,7 @@ class CRM_MembershipExtras_Service_PaymentPlanStatusCalculator {
 
   private $recurContributionId;
 
-  private $contributionStatusValueMap;
+  private $recurStatusValueMap;
 
   private $installmentsCount;
 
@@ -17,21 +17,21 @@ class CRM_MembershipExtras_Service_PaymentPlanStatusCalculator {
   public function __construct($recurContributionId) {
     $this->recurContributionId = $recurContributionId;
 
-    $this->setContributionStatusesValueMap();
+    $this->setRecurStatusesValueMap();
     $this->setRecurContributionDetails();
   }
 
-  private function setContributionStatusesValueMap() {
-    $contributionStatuses = civicrm_api3('OptionValue', 'get', [
-      'option_group_id' => 'contribution_status',
+  private function setRecurStatusesValueMap() {
+    $recurStatuses = civicrm_api3('OptionValue', 'get', [
+      'option_group_id' => 'contribution_recur_status',
       'options' => ['limit' => 0],
     ]);
-    $contributionStatusValueMap = [];
-    foreach ($contributionStatuses['values'] as $currentStatus) {
-      $contributionStatusValueMap[$currentStatus['name']] = $currentStatus['value'];
+    $recurStatusValueMap = [];
+    foreach ($recurStatuses['values'] as $currentStatus) {
+      $recurStatusValueMap[$currentStatus['name']] = $currentStatus['value'];
     }
 
-    $this->contributionStatusValueMap = $contributionStatusValueMap;
+    $this->recurStatusValueMap = $recurStatusValueMap;
   }
 
   private function setRecurContributionDetails() {
@@ -55,9 +55,9 @@ class CRM_MembershipExtras_Service_PaymentPlanStatusCalculator {
    */
   public function calculate() {
     $processableStatuses = [
-      $this->contributionStatusValueMap[self::CONTRIBUTION_STATUS_PENDING],
-      $this->contributionStatusValueMap[self::CONTRIBUTION_STATUS_COMPLETED],
-      $this->contributionStatusValueMap[self::CONTRIBUTION_STATUS_INPROGRESS],
+      $this->recurStatusValueMap[self::CONTRIBUTION_STATUS_PENDING],
+      $this->recurStatusValueMap[self::CONTRIBUTION_STATUS_COMPLETED],
+      $this->recurStatusValueMap[self::CONTRIBUTION_STATUS_INPROGRESS],
     ];
     if (!in_array($this->currentStatusId, $processableStatuses)) {
       return NULL;
