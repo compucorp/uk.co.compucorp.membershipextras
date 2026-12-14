@@ -102,7 +102,7 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecur {
    * or otherwise the value will be unset here.
    */
   private function preventUpdatingNextScheduledContributionDate() {
-    if (!empty($this->params['next_sched_contribution_date'])) {
+    if (array_key_exists('next_sched_contribution_date', $this->params)) {
       unset($this->params['next_sched_contribution_date']);
     }
   }
@@ -118,9 +118,7 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecur {
       return;
     }
 
-    $contributionStatus = CRM_Contribute_PseudoConstant::contributionStatus(NULL, 'name');
-    $statusID = array_search($newStatus, $contributionStatus);
-    $this->params['contribution_status_id'] = $statusID;
+    $this->params['contribution_status_id'] = CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $newStatus);
 
     if ($newStatus === PaymentPlanStatusCalculator::CONTRIBUTION_STATUS_COMPLETED && $this->recurringContribution['installments'] > 1) {
       $this->params['end_date'] = $this->generateNewPaymentPlanEndDate();

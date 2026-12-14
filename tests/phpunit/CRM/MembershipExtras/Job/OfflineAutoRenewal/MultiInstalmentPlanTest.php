@@ -88,7 +88,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultiInstalmentPlanTest extend
   public function testRenewalWithNonOfflinePaymentProcessorPaymentPlanWillNotRenew() {
     civicrm_api3('PaymentProcessor', 'create', [
       'payment_processor_type_id' => 'Dummy',
-      'financial_account_id' => 'Payment Processor Account',
+      'financial_account_id' => $this->getFinancialAccountID('Payment Processor Account'),
       'title' => 'Dummy Processor',
       'name' => 'Dummy Processor',
       'domain_id' => 1,
