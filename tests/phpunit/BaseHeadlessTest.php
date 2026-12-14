@@ -13,4 +13,18 @@ abstract class BaseHeadlessTest extends \PHPUnit\Framework\TestCase implements
       ->apply();
   }
 
+  /**
+   * Gets the ID of a financial account by name.
+   *
+   * APIv3 PaymentProcessor.create no longer resolves financial_account_id
+   * from a name, so the ID has to be passed.
+   */
+  protected function getFinancialAccountID(string $name): int {
+    return \Civi\Api4\FinancialAccount::get(FALSE)
+      ->addSelect('id')
+      ->addWhere('name', '=', $name)
+      ->execute()
+      ->single()['id'];
+  }
+
 }

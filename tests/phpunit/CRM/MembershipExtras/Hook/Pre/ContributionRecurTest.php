@@ -61,7 +61,7 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecurTest extends BaseHeadlessTe
   public function testKeepingNextScheduledContributionDateForNonSupportedRecurContribution() {
     $dummyPaymentProcessorId = civicrm_api3('PaymentProcessor', 'create', [
       'payment_processor_type_id' => 'Dummy',
-      'financial_account_id' => 'Payment Processor Account',
+      'financial_account_id' => $this->getFinancialAccountID('Payment Processor Account'),
       'name' => 'dummy_processor',
     ])['id'];
 
