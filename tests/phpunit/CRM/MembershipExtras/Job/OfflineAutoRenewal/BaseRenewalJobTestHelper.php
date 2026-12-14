@@ -27,6 +27,16 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_BaseRenewalJobTestHelper exten
    */
   protected $testRollingMembershipTypePriceFieldValue;
 
+  /**
+   * @var string
+   */
+  private $civiLogFile;
+
+  /**
+   * @var int
+   */
+  private $civiLogOffset = 0;
+
   public function setUp(): void {
     $this->setDefaultPaymentPlanSettings();
     $this->createTestRollingMembershipType();
@@ -199,6 +209,95 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_BaseRenewalJobTestHelper exten
     }
 
     return NULL;
+  }
+
+  /**
+   * Sets a plan's next scheduled contribution date with direct SQL, as
+   * MembershipExtras does, since the pre hook removes the field from API and
+   * DAO updates.
+   *
+   * @param int $paymentPlanId
+   * @param string|null $date
+   *   NULL leaves the plan with no next scheduled contribution date.
+   */
+  protected function setNextScheduledContributionDate($paymentPlanId, $date) {
+    if ($date === NULL) {
+      CRM_Core_DAO::executeQuery(
+        'UPDATE civicrm_contribution_recur SET next_sched_contribution_date = NULL WHERE id = %1',
+        [1 => [$paymentPlanId, 'Integer']]
+      );
+
+      return;
+    }
+
+    CRM_Core_DAO::executeQuery(
+      'UPDATE civicrm_contribution_recur SET next_sched_contribution_date = %1 WHERE id = %2',
+      [
+        1 => [$date, 'String'],
+        2 => [$paymentPlanId, 'Integer'],
+      ]
+    );
+  }
+
+  /**
+   * @param int $paymentPlanId
+   *
+   * @return string|null
+   */
+  protected function getNextScheduledContributionDate($paymentPlanId) {
+    return CRM_Core_DAO::singleValueQuery(
+      'SELECT next_sched_contribution_date FROM civicrm_contribution_recur WHERE id = %1',
+      [1 => [$paymentPlanId, 'Integer']]
+    );
+  }
+
+  /**
+   * Remembers where the CiviCRM log file ends, so that getCiviLogSinceMark()
+   * returns only what is logged after this call. The renewal job's task log
+   * and Civi::log() both write to this file.
+   */
+  protected function markCiviLog() {
+    $this->civiLogFile = CRM_Core_Error::generateLogFileName('');
+    clearstatcache();
+    $this->civiLogOffset = file_exists($this->civiLogFile) ? filesize($this->civiLogFile) : 0;
+  }
+
+  /**
+   * @return string
+   */
+  protected function getCiviLogSinceMark() {
+    clearstatcache();
+    if (!file_exists($this->civiLogFile)) {
+      return '';
+    }
+
+    return (string) file_get_contents($this->civiLogFile, FALSE, NULL, $this->civiLogOffset);
+  }
+
+  /**
+   * @param int $paymentPlanId
+   *
+   * @return string
+   */
+  protected function getSkippedRenewalWarning($paymentPlanId) {
+    return "Skipped renewal of payment plan {$paymentPlanId}: its next scheduled contribution date is empty.";
+  }
+
+  /**
+   * @param int $paymentPlanId
+   *
+   * @return string
+   *   Receive date of the plan's newest contribution, as Y-m-d.
+   */
+  protected function getLatestContributionReceiveDate($paymentPlanId) {
+    $receiveDate = civicrm_api3('Contribution', 'get', [
+      'sequential' => 1,
+      'return' => ['receive_date'],
+      'contribution_recur_id' => $paymentPlanId,
+      'options' => ['limit' => 1, 'sort' => 'id DESC'],
+    ])['values'][0]['receive_date'];
+
+    return date('Y-m-d', strtotime($receiveDate));
   }
 
 }
