@@ -10,7 +10,9 @@ class CRM_MembershipExtras_BAO_PaymentSchemeTest extends BaseHeadlessTest {
   public function testCreatePaymentScheme() {
     $paymentProcessor = civicrm_api3('PaymentProcessor', 'create', [
       'payment_processor_type_id' => "Dummy",
-      'financial_account_id' => "Accounts Receivable",
+      'financial_account_id' => $this->getFinancialAccountID('Accounts Receivable'),
+      'name' => 'test_dummy_processor',
+      'title' => 'Test Dummy Processor',
     ]);
     $params = [
       'name' => 'Test scheme',
@@ -34,7 +36,9 @@ class CRM_MembershipExtras_BAO_PaymentSchemeTest extends BaseHeadlessTest {
   public function testGetAll() {
     $paymentProcessor = civicrm_api3('PaymentProcessor', 'create', [
       'payment_processor_type_id' => "Dummy",
-      'financial_account_id' => "Accounts Receivable",
+      'financial_account_id' => $this->getFinancialAccountID('Accounts Receivable'),
+      'name' => 'test_dummy_processor',
+      'title' => 'Test Dummy Processor',
     ]);
 
     $param = [

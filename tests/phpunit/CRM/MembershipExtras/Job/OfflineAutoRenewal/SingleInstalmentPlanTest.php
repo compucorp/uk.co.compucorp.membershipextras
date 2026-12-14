@@ -89,7 +89,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
     $processorName = 'Dummy Processor ' . uniqid();
     civicrm_api3('PaymentProcessor', 'create', [
       'payment_processor_type_id' => 'Dummy',
-      'financial_account_id' => 'Payment Processor Account',
+      'financial_account_id' => $this->getFinancialAccountID('Payment Processor Account'),
       'title' => $processorName,
       'name' => $processorName,
       'domain_id' => 1,
