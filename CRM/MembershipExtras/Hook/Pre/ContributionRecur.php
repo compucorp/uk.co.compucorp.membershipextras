@@ -100,6 +100,12 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecur {
    * This also means that Membershipextras cannot alter the value of
    * this field through DAO or API, but rather through direct SQL query
    * or otherwise the value will be unset here.
+   *
+   * The key is removed whatever its value, including an empty one, so core
+   * cannot clear the field either. CiviCRM core clears it when it thinks a
+   * plan has reached its number of instalments, and in CiviCRM 6.4
+   * (ContributionRecur::add() going through CRM_Core_DAO::writeRecord())
+   * core's 'null' reaches this hook as an empty string.
    */
   private function preventUpdatingNextScheduledContributionDate() {
     if (array_key_exists('next_sched_contribution_date', $this->params)) {

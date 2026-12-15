@@ -286,11 +286,21 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
       // Create new instance of the calling class to handle renewal
       $calledClass = get_called_class();
       $processor = new $calledClass();
+      $processor->setCurrentRecurringContribution($recurContribution['contribution_recur_id']);
+
+      if ($processor->isMissingNextScheduledContributionDate()) {
+        // Civi::log() writes to the same file as the task log, and to the CMS
+        // log where that is enabled, so the warning is logged through it only.
+        \Civi::log()->warning("Skipped renewal of payment plan {$recurContribution['contribution_recur_id']}: its next scheduled contribution date is empty. The plan was not renewed and will be checked again at the next run.");
+
+        // Not a failure: the queue aborts on a failed task, which would stop
+        // the renewal of every plan queued after this one.
+        return TRUE;
+      }
 
       $transaction = new CRM_Core_Transaction();
 
       try {
-        $processor->setCurrentRecurringContribution($recurContribution['contribution_recur_id']);
         $processor->setLastContribution();
         $processor->renew();
         $processor->dispatchMembershipRenewalHook();
@@ -314,6 +324,34 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
 
       return FALSE;
     }
+  }
+
+  /**
+   * Checks if the current plan has no next scheduled contribution date.
+   *
+   * renew() dates the new payment from this field. When it is empty, the new
+   * payment would be dated today and collected straight away, before the
+   * period it pays for starts. Such plans are not renewed until the date is
+   * set on the plan.
+   *
+   * @return bool
+   */
+  private function isMissingNextScheduledContributionDate() {
+    if (!$this->usesNextScheduledContributionDate()) {
+      return FALSE;
+    }
+
+    return empty($this->currentRecurringContribution['next_sched_contribution_date']);
+  }
+
+  /**
+   * Whether renew() dates the new payment from the current plan's next
+   * scheduled contribution date.
+   *
+   * @return bool
+   */
+  protected function usesNextScheduledContributionDate() {
+    return TRUE;
   }
 
   /**
