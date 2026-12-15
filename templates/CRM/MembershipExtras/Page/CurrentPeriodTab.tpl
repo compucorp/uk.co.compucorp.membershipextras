@@ -67,7 +67,7 @@
         {/if}
         <td>{$currentItem.financial_type}</td>
         <td>{if $currentItem.tax_rate == 0}N/A{else}{$currentItem.tax_rate}%{/if}</td>
-        <td nowrap>{$currentItem.line_total|crmMoney}</td>
+        <td nowrap>{$currentItem.line_total|crmMoney:$recurringContribution.currency}</td>
         <td>
         {if $currentItem.related_membership}
           <a class="switch-membership-button button clickable" href="" data-itemid="{$currentItem.line_item_id}">
@@ -170,11 +170,11 @@
     </tr>
     <tr>
       <td class="contriTotalLeft right">{ts}Untaxed Amount:{/ts}</td>
-      <td>{$subTotal|crmMoney}</td>
+      <td>{$subTotal|crmMoney:$recurringContribution.currency}</td>
     </tr>
     <tr>
       <td class="contriTotalLeft right">{ts}Tax:{/ts}</td>
-      <td>{$taxTotal|crmMoney}</td>
+      <td>{$taxTotal|crmMoney:$recurringContribution.currency}</td>
     </tr>
     <tr>
       <td colspan="2">
@@ -183,7 +183,7 @@
     </tr>
     <tr>
       <td class="contriTotalLeft right">{ts}Total per Instalment:{/ts}</td>
-      <td>{$installmentTotal|crmMoney}</td>
+      <td>{$installmentTotal|crmMoney:$recurringContribution.currency}</td>
     </tr>
   </table>
 </div>
