@@ -1,6 +1,8 @@
 <?php
 
 use CRM_MembershipExtras_ExtensionUtil as ExtensionUtil;
+use CRM_MembershipExtras_Service_CancelledMembershipStatus as CancelledMembershipStatus;
+use CRM_MembershipExtras_Service_LatePaymentActivity as LatePaymentActivity;
 use CRM_MembershipExtras_Service_MembershipTermFlag as MembershipTermFlag;
 
 /**
@@ -12,6 +14,12 @@ use CRM_MembershipExtras_Service_MembershipTermFlag as MembershipTermFlag;
  * CRM_MembershipExtras_Hook_Pre_MembershipEdit decides. This class gives it
  * what it needs: which contribution is being paid, what its memberships looked
  * like before core touched them, and which of them still wait for a term.
+ *
+ * A payment can also arrive after the plan, the membership or the event
+ * registration was cancelled, such as a Direct Debit that was already with the
+ * bank. It is recorded, but only a person can undo a cancellation, so this
+ * class keeps core from changing what was cancelled and tells staff about the
+ * payment.
  *
  * In CiviCRM 6.4.1 every payment that completes an order sends the
  * civi.order.complete event, whatever the payment processor or the screen:
@@ -25,6 +33,13 @@ use CRM_MembershipExtras_Service_MembershipTermFlag as MembershipTermFlag;
 class CRM_MembershipExtras_Hook_Config_OrderCompletion {
 
   private const STACK = 'orderCompletionStack';
+
+  private const IS_CORE_HANDLER_OFF = 'isCoreMembershipHandlerOff';
+
+  /**
+   * The core service that renews the memberships of a paid contribution.
+   */
+  private const CORE_HANDLER = 'civi_membership_order_complete';
 
   /**
    * API calls that complete an order.
@@ -88,12 +103,24 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
   }
 
   /**
+   * Must the payment leave the membership exactly as it was?
+   */
+  public static function isProtected(int $membershipID): bool {
+    return in_array($membershipID, self::getCurrentOrder()['protected'] ?? [], TRUE);
+  }
+
+  /**
+   * Is this a cancelled event registration that the paid contribution is for?
+   */
+  public static function isCancelledRegistration(int $participantID): bool {
+    return in_array($participantID, self::getCurrentOrder()['cancelled_registrations'] ?? [], TRUE);
+  }
+
+  /**
    * Does the payment pay for a term that the membership didn't get yet?
    */
   public static function hasUnpaidTerm(int $membershipID): bool {
-    $order = self::getCurrentOrder();
-
-    return isset($order['flags'][$membershipID]) && !$order['is_plan_cancelled'];
+    return isset(self::getCurrentOrder()['flags'][$membershipID]);
   }
 
   /**
@@ -116,6 +143,9 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
    * @param \Civi\Order\Event\OrderCompleteEvent $event
    */
   public static function onOrderCompleteStart($event): void {
+    // The last order could have failed before it turned the handler on again.
+    self::turnCoreHandlerOn();
+
     $contributionID = (int) $event->contributionID;
     $contribution = CRM_Core_DAO::executeQuery(
       'SELECT c.contribution_recur_id, cr.contribution_status_id AS plan_status_id
@@ -132,16 +162,26 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
 
     $planStatus = empty($contribution->plan_status_id) ? NULL
       : CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $contribution->plan_status_id);
+    $isPlanCancelled = $planStatus === 'Cancelled';
+
+    $flags = $isPlanCancelled ? [] : self::lockUsableFlags($contributionID, $recurringContributionID, $memberships);
+    $protected = array_keys($isPlanCancelled ? $memberships : array_diff_key(self::getCancelled($memberships), $flags));
 
     $stack = &self::getStack();
     $stack[] = [
       'contribution_id' => $contributionID,
-      'is_plan_cancelled' => $planStatus === 'Cancelled',
+      'is_plan_cancelled' => $isPlanCancelled,
       'memberships' => $memberships,
-      'flags' => MembershipTermFlag::lockUnusedFlags($contributionID, $recurringContributionID, array_keys($memberships)),
+      'protected' => $protected,
+      'cancelled_registrations' => self::getCancelledRegistrations($contributionID),
+      'flags' => $flags,
       'allowed' => [],
       'is_renewing' => TRUE,
     ];
+
+    if (!empty($protected) && count($protected) === count($memberships)) {
+      self::turnCoreHandlerOff();
+    }
   }
 
   /**
@@ -150,6 +190,8 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
    * @param \Civi\Order\Event\OrderCompleteEvent $event
    */
   public static function onOrderCompleteEnd($event): void {
+    self::turnCoreHandlerOn();
+
     $order = self::getCurrentOrder();
     if ($order === NULL || $order['contribution_id'] !== (int) $event->contributionID) {
       return;
@@ -157,6 +199,10 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
 
     foreach (array_keys($order['allowed']) as $membershipID) {
       self::useFlagIfTermWasAdded($order, $membershipID);
+    }
+
+    if ($order['is_plan_cancelled'] || !empty($order['protected']) || !empty($order['cancelled_registrations'])) {
+      LatePaymentActivity::add($order['contribution_id'], $event->params['effective_date'] ?? NULL);
     }
 
     $stack = &self::getStack();
@@ -263,6 +309,75 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
     }
 
     return $memberships;
+  }
+
+  /**
+   * Gets the flags that the payment can use.
+   *
+   * A cancelled membership only comes back when the member renewed after the
+   * cancellation. A renewal that was set up before it doesn't count any more.
+   *
+   * @return int[]
+   *   Flag IDs, keyed by membership ID.
+   */
+  private static function lockUsableFlags(int $contributionID, ?int $recurringContributionID, array $memberships): array {
+    $cancelled = self::getCancelled($memberships);
+    $live = array_diff_key($memberships, $cancelled);
+
+    return MembershipTermFlag::lockUnusedFlags($contributionID, $recurringContributionID, array_keys($live))
+      + MembershipTermFlag::lockUnusedFlags($contributionID, $recurringContributionID, array_keys($cancelled), TRUE);
+  }
+
+  /**
+   * Picks the memberships that were cancelled before the payment.
+   */
+  private static function getCancelled(array $memberships): array {
+    return array_filter($memberships, fn($membership) => CancelledMembershipStatus::includes($membership['status_id']));
+  }
+
+  /**
+   * Gets the cancelled event registrations that a contribution pays for.
+   *
+   * @return int[]
+   */
+  private static function getCancelledRegistrations(int $contributionID): array {
+    $rows = CRM_Core_DAO::executeQuery(
+      "SELECT p.id
+         FROM civicrm_participant p
+         JOIN civicrm_participant_status_type pst ON pst.id = p.status_id AND pst.name = 'Cancelled'
+        WHERE p.id IN (
+                SELECT participant_id FROM civicrm_participant_payment WHERE contribution_id = %1
+                 UNION
+                SELECT entity_id FROM civicrm_line_item WHERE contribution_id = %1 AND entity_table = 'civicrm_participant'
+              )",
+      [1 => [$contributionID, 'Integer']]
+    );
+
+    return array_map('intval', array_column($rows->fetchAll(), 'id'));
+  }
+
+  /**
+   * Keeps core from renewing the memberships of this order.
+   *
+   * Nothing is written then, not to the memberships and not to their log or
+   * activities.
+   */
+  private static function turnCoreHandlerOff(): void {
+    $handler = Civi::service(self::CORE_HANDLER);
+    if ($handler->isActive()) {
+      $handler->setActive(FALSE);
+      Civi::$statics[ExtensionUtil::LONG_NAME][self::IS_CORE_HANDLER_OFF] = TRUE;
+    }
+  }
+
+  /**
+   * Turns core's handler on again, unless it was turned off by someone else.
+   */
+  private static function turnCoreHandlerOn(): void {
+    if (!empty(Civi::$statics[ExtensionUtil::LONG_NAME][self::IS_CORE_HANDLER_OFF])) {
+      Civi::service(self::CORE_HANDLER)->setActive(TRUE);
+      Civi::$statics[ExtensionUtil::LONG_NAME][self::IS_CORE_HANDLER_OFF] = FALSE;
+    }
   }
 
   /**

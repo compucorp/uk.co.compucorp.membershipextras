@@ -77,6 +77,9 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
    * - Any other membership got its term before the payment, so it keeps its
    *   dates.
    *
+   * A membership that was cancelled doesn't change at all. Core only gets here
+   * with one when the contribution also pays for a membership that is live.
+   *
    * @see CRM_MembershipExtras_Service_MembershipTermFlag
    */
   private function applyPaymentRules() {
@@ -84,6 +87,11 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
     if ($before === NULL) {
       // Not on the contribution, e.g. inherited from a membership that is. Core
       // copies the dates and status of that one.
+      return;
+    }
+
+    if (OrderCompletion::isProtected((int) $this->id)) {
+      $this->keepMembership($before);
       return;
     }
 
@@ -126,17 +134,12 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
    *   The membership before core changed it.
    */
   private function keepMembershipDates(array $before) {
-    foreach (['join_date', 'start_date', 'end_date'] as $dateField) {
-      $this->params[$dateField] = empty($before[$dateField]) ? 'null' : CRM_Utils_Date::isoToMysql($before[$dateField]);
-    }
-    unset($this->params['log_start_date'], $this->params['membership_activity_status']);
-
     if ($this->isStatusSetByHand($before)) {
-      $this->params['status_id'] = $before['status_id'];
-      $this->params['is_override'] = $before['is_override'];
-      $this->params['status_override_end_date'] = $before['status_override_end_date'] ?: 'null';
+      $this->keepMembership($before);
       return;
     }
+
+    $this->putBackDates($before);
 
     $status = CRM_Member_BAO_MembershipStatus::getMembershipStatusByDate(
       $before['start_date'],
@@ -148,6 +151,26 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
       $this->params
     );
     $this->params['status_id'] = $status['id'] ?? $before['status_id'];
+  }
+
+  /**
+   * Keeps the membership's dates and the status that staff gave it.
+   *
+   * @param array $before
+   *   The membership before core changed it.
+   */
+  private function keepMembership(array $before) {
+    $this->putBackDates($before);
+    $this->params['status_id'] = $before['status_id'];
+    $this->params['is_override'] = $before['is_override'];
+    $this->params['status_override_end_date'] = $before['status_override_end_date'] ?: 'null';
+  }
+
+  private function putBackDates(array $before) {
+    foreach (['join_date', 'start_date', 'end_date'] as $dateField) {
+      $this->params[$dateField] = empty($before[$dateField]) ? 'null' : CRM_Utils_Date::isoToMysql($before[$dateField]);
+    }
+    unset($this->params['log_start_date'], $this->params['membership_activity_status']);
   }
 
   private function isPending(int $statusID): bool {
@@ -162,7 +185,7 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
    */
   private function isStatusSetByHand(array $before): bool {
     return !empty($before['is_override'])
-      || in_array($before['status_id'], CRM_MembershipExtras_Service_CancelledMembershipStatus::getIDs());
+      || CRM_MembershipExtras_Service_CancelledMembershipStatus::includes($before['status_id']);
   }
 
   /**

@@ -1,5 +1,7 @@
 <?php
 
+use CRM_MembershipExtras_Hook_Config_OrderCompletion as OrderCompletion;
+
 /**
  * Calculates membership status taking into account in_arrears and not_arrears
  * start and end events.
@@ -84,6 +86,11 @@ class CRM_MembershipExtras_Hook_Alter_CalculatedMembershipStatus {
       return;
     }
 
+    if (OrderCompletion::isRenewingMemberships() && OrderCompletion::isProtected((int) $membership['id'])) {
+      $this->keepStatus($calculatedStatus);
+      return;
+    }
+
     // If membership was not last paid for with a payment plan, no need to process
     $isPaymentPlanMembership = $this->checkMembershipPaymentPlan();
     if (!$isPaymentPlanMembership) {
@@ -92,6 +99,24 @@ class CRM_MembershipExtras_Hook_Alter_CalculatedMembershipStatus {
 
     // Otherwise, recalculate status taking into account arrears related events.
     $this->recalculateMembershipStatus($calculatedStatus);
+  }
+
+  /**
+   * Keeps the status of a cancelled membership while its contribution is being
+   * paid.
+   *
+   * Core works out the status from the dates before it renews a membership, and
+   * writes it straight to the table. Without this, a cancelled membership would
+   * become live for a moment and then be cancelled again, and other extensions
+   * such as CiviRules would act on that.
+   *
+   * @param array $calculatedStatus
+   */
+  private function keepStatus(&$calculatedStatus) {
+    $statusID = OrderCompletion::getMembershipBefore((int) $this->membership['id'])['status_id'];
+    // Core compares the type as well, so use its own value when it passed one.
+    $calculatedStatus['id'] = $this->membership['status_id'] ?? (string) $statusID;
+    $calculatedStatus['name'] = CRM_Core_PseudoConstant::getName('CRM_Member_BAO_Membership', 'status_id', $statusID);
   }
 
   /**

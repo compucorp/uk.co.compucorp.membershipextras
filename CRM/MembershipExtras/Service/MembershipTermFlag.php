@@ -83,15 +83,17 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
     if (!$membership->fetch() || empty($membership->end_date) || $membership->status_name === 'Pending') {
       return FALSE;
     }
-    if ($source === self::SOURCE_WEBFORM) {
+
+    // A cancelled member who comes back pays for a new term, whatever the old
+    // plan gave them.
+    $isRejoin = CRM_MembershipExtras_Service_CancelledMembershipStatus::includes((int) $membership->status_id);
+    if ($source === self::SOURCE_WEBFORM && !$isRejoin) {
       $unpaidPlanID = self::getUnpaidPaymentPlanOfCurrentTerm($membershipID, $entityTable === self::PAYMENT_PLAN_TABLE ? $entityID : 0);
       if ($unpaidPlanID) {
         Civi::log()->info("The renewal on {$entityTable} {$entityID} adds no term to membership {$membershipID}, because its current term comes from payment plan {$unpaidPlanID}, which is not paid yet");
         return FALSE;
       }
     }
-
-    $isRejoin = CRM_MembershipExtras_Service_CancelledMembershipStatus::includes((int) $membership->status_id);
 
     // The unique key makes a second insert for the same renewal do nothing.
     $result = CRM_Core_DAO::executeQuery(
@@ -174,12 +176,15 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
    * @param int|null $recurringContributionID
    *   The contribution's payment plan, if it has one.
    * @param int[] $membershipIDs
+   * @param bool $isRejoinOnly
+   *   Only the flags of renewals that were set up while the membership was
+   *   cancelled.
    *
    * @return int[]
    *   Flag IDs, keyed by membership ID. A flag on the contribution comes before
    *   one on its plan.
    */
-  public static function lockUnusedFlags(int $contributionID, ?int $recurringContributionID, array $membershipIDs): array {
+  public static function lockUnusedFlags(int $contributionID, ?int $recurringContributionID, array $membershipIDs, bool $isRejoinOnly = FALSE): array {
     if (empty($membershipIDs)) {
       return [];
     }
@@ -194,6 +199,7 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
         WHERE applied_date IS NULL
           AND membership_id IN (%1)
           AND ((entity_table = %2 AND entity_id = %3) OR (entity_table = %4 AND entity_id = %5))
+          AND is_rejoin >= %6
         ORDER BY entity_table = %4, id
           FOR UPDATE',
       [
@@ -202,6 +208,7 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
         3 => [$contributionID, 'Integer'],
         4 => [self::PAYMENT_PLAN_TABLE, 'String'],
         5 => [(int) $recurringContributionID, 'Integer'],
+        6 => [(int) $isRejoinOnly, 'Integer'],
       ]
     );
 
