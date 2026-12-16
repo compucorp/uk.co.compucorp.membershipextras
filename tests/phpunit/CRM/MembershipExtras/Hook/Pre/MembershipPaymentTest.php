@@ -329,6 +329,37 @@ class CRM_MembershipExtras_Hook_Pre_MembershipPaymentTest extends CRM_Membership
   }
 
   /**
+   * Switching the membership type in Manage Instalments ends the membership and
+   * creates a new one that has its end date already.
+   *
+   * @dataProvider getPaymentRoutes
+   */
+  public function testInstalmentAfterMembershipTypeSwitchDoesNotMoveEndDate(string $route): void {
+    $newType = $this->createMembershipType(['minimum_fee' => 60]);
+    $plan = $this->createPaymentPlan('-2 months -10 days', [$this->createMembershipType()['id']]);
+    $lineItemID = (int) CRM_Core_DAO::singleValueQuery('SELECT line_item_id FROM membershipextras_subscription_line WHERE contribution_recur_id = ' . $plan['id']);
+    $switchDate = date('Y-m-d', strtotime('-1 day'));
+    (new CRM_MembershipExtras_Service_MembershipTypeSwitcher(
+      $lineItemID,
+      $newType['id'],
+      $switchDate,
+      CRM_MembershipExtras_Service_MembershipTypeSwitcher::PAYMENT_TYPE_UPDATE_PENDING_INSTALMENTS
+    ))->switchType();
+    $memberships = \Civi\Api4\Membership::get(FALSE)
+      ->addWhere('contact_id', '=', $this->getMembership($plan['membership_ids'][0])['contact_id'])
+      ->addOrderBy('id')
+      ->execute();
+    $this->assertCount(2, $memberships);
+    $this->assertEquals($newType['id'], $memberships[1]['membership_type_id']);
+
+    foreach ([3, 4] as $instalment) {
+      $this->pay($plan['contribution_ids'][$instalment], $route);
+      $this->assertDatesNotMoved($memberships[0], "Old membership, instalment $instalment:");
+      $this->assertDatesNotMoved($memberships[1], "New membership, instalment $instalment:");
+    }
+  }
+
+  /**
    * GoCardless records many payments in one run. One payment's contribution
    * must not decide what the next one does.
    */
