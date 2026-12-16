@@ -16,6 +16,9 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlanWaitingForPaymentTe
   public function setUp(): void {
     Civi::settings()->set('membershipextras_paymentplan_days_to_renew_in_advance', 0);
     Civi::settings()->set('membershipextras_paymentplan_update_start_date_renewal', 0);
+    // The job's queue locks a table, which commits everything before it. So the
+    // plans of earlier tests can still be there.
+    CRM_Core_DAO::executeQuery('UPDATE civicrm_contribution_recur SET auto_renew = 0');
   }
 
   public function getPlanTypes(): array {
