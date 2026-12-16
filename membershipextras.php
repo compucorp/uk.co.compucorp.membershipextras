@@ -141,7 +141,7 @@ function membershipextras_civicrm_post($op, $objectName, $objectId, &$objectRef)
   }
 
   if ($objectName === 'Contribution' && $op === 'create') {
-    CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag::rememberFreeContribution($objectRef);
+    CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag::rememberPageContribution($objectRef);
   }
 
   if ($objectName === 'Contribution' && $op === 'edit') {
@@ -246,6 +246,10 @@ function membershipextras_civicrm_buildForm($formName, &$form) {
   if ($formName === 'CRM_Price_Form_Option' || $formName === 'CRM_Price_Form_Field') {
     $priceFieldHook = new CRM_MembershipExtras_Hook_BuildForm_PriceOptionEdit($form);
     $priceFieldHook->buildForm();
+  }
+
+  if ($formName === 'CRM_Contribute_Form_Contribution_Confirm') {
+    CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag::onContributionPageBuilt();
   }
 }
 

@@ -36,11 +36,18 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
   ];
 
   /**
-   * Registers the listeners.
+   * Registers the listeners, once.
+   *
+   * CiviCRM can send hook_civicrm_config more than once in a run. Registered
+   * twice, an order would be added to the stack twice and removed once.
    *
    * @param \Civi\Core\CiviEventDispatcherInterface $dispatcher
    */
   public static function register($dispatcher): void {
+    if (in_array([__CLASS__, 'onOrderCompleteStart'], $dispatcher->getListeners('civi.order.complete'), TRUE)) {
+      return;
+    }
+
     $dispatcher->addListener('civi.order.complete', [__CLASS__, 'onOrderCompleteStart'], 100);
     $dispatcher->addListener('civi.order.complete', [__CLASS__, 'onOrderCompleteEnd'], -100);
     $dispatcher->addListener('civi.api.prepare', [__CLASS__, 'onApiStart']);
@@ -121,7 +128,7 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
     $recurringContributionID = empty($contribution->contribution_recur_id) ? NULL : (int) $contribution->contribution_recur_id;
 
     $memberships = self::lockMemberships($contributionID);
-    CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag::createForFreeContribution($contributionID, array_keys($memberships));
+    CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag::createForPageContribution($contributionID, array_keys($memberships));
 
     $planStatus = empty($contribution->plan_status_id) ? NULL
       : CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $contribution->plan_status_id);
@@ -235,7 +242,7 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
     }
 
     $rows = CRM_Core_DAO::executeQuery(
-      'SELECT m.id, m.status_id, m.is_override, m.status_override_end_date, m.join_date, m.start_date, m.end_date
+      'SELECT m.id, m.membership_type_id, m.status_id, m.is_override, m.status_override_end_date, m.join_date, m.start_date, m.end_date
          FROM civicrm_membership m
         WHERE m.id IN (%1)
         ORDER BY m.id
@@ -245,6 +252,7 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
     $memberships = [];
     while ($rows->fetch()) {
       $memberships[(int) $rows->id] = [
+        'membership_type_id' => (int) $rows->membership_type_id,
         'status_id' => (int) $rows->status_id,
         'is_override' => (int) $rows->is_override,
         'status_override_end_date' => $rows->status_override_end_date,

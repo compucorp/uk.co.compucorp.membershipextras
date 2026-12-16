@@ -33,6 +33,11 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlagger {
    */
   private const SHORTEST_TERM_DAYS = 60;
 
+  /**
+   * The part of a term that has to be left to call it a full one.
+   */
+  private const FULL_TERM = 0.9;
+
   private const UNIT_DAYS = ['day' => 1, 'month' => 30, 'year' => 365];
 
   /**
@@ -96,7 +101,7 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlagger {
   private function getCandidates(): array {
     $rows = CRM_Core_DAO::executeQuery(
       "SELECT c.id AS contribution_id, c.receive_date, c.source, c.contribution_page_id,
-              m.id AS membership_id, m.end_date, mt.duration_unit, mt.duration_interval,
+              m.id AS membership_id, m.join_date, m.end_date, mt.duration_unit, mt.duration_interval,
               cr.id AS plan_id, cr.create_date AS plan_created, pa.id AS is_payment_plan
          FROM civicrm_contribution c
          JOIN (
@@ -131,6 +136,7 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlagger {
         'contribution_id' => (int) $rows->contribution_id,
         'plan_id' => $planID,
         'membership_id' => (int) $rows->membership_id,
+        'join_date' => $rows->join_date,
         'end_date' => $rows->end_date,
         'term_days' => (self::UNIT_DAYS[$rows->duration_unit] ?? 365) * (int) $rows->duration_interval,
         'created' => $planID ? $rows->plan_created : NULL,
@@ -200,8 +206,14 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlagger {
     }
 
     $before = strtotime(self::MARGIN, $setUp);
-    if (strtotime($history['created']) > $before) {
-      return [self::NO_FLAG, 'It is a sign-up'];
+    $daysLeft = (strtotime($candidate['end_date']) - $setUp) / 86400;
+    if (strtotime($history['first_entry']) > $before) {
+      if ($history['is_creation_logged'] || $this->isJoinedAfter($candidate['join_date'], $before)) {
+        return [self::NO_FLAG, 'It is a sign-up'];
+      }
+      if ($daysLeft > $candidate['term_days'] * self::FULL_TERM) {
+        return [self::NO_FLAG, 'It has a full term from the moment it was set up'];
+      }
     }
 
     $endDateBefore = NULL;
@@ -232,7 +244,7 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlagger {
     if (strtotime($candidate['end_date']) < strtotime('-1 year', CRM_Utils_Time::strtotime('today'))) {
       return [self::CHECK_BY_HAND, 'The membership ended more than a year ago'];
     }
-    if (strtotime($candidate['end_date']) - $setUp > $candidate['term_days'] / 2 * 86400) {
+    if ($daysLeft > $candidate['term_days'] / 2) {
       // Nobody renews that early. Staff gave the term before the member sent the
       // form, or the member sent the form twice.
       return [self::CHECK_BY_HAND, 'More than half of its term was left when the renewal was set up, so the term may be given already'];
@@ -294,7 +306,10 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlagger {
    *
    * @return array
    *   Keyed by membership ID, with keys:
-   *   - created: the date of the oldest entry.
+   *   - first_entry: the date of the oldest entry.
+   *   - is_creation_logged: is that entry the creation of the membership? An
+   *     imported membership has none, and a change log can be switched on
+   *     later.
    *   - end_dates: list of [date of the change, end date], oldest first.
    */
   private function getEndDateHistory(array $membershipIDs): array {
@@ -344,7 +359,8 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlagger {
         continue;
       }
       $history[$membershipID] = [
-        'created' => $endDates[0][0],
+        'first_entry' => $endDates[0][0],
+        'is_creation_logged' => $isCreationLogged,
         'end_dates' => array_values(array_filter($endDates, $hasEndDate)),
       ];
     }
@@ -370,6 +386,14 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlagger {
     );
 
     return $exists ? "`$database`.`log_$table`" : NULL;
+  }
+
+  /**
+   * Did the member join after a moment? The join date has no time, so its whole
+   * day counts.
+   */
+  private function isJoinedAfter(?string $joinDate, int $time): bool {
+    return !empty($joinDate) && strtotime("$joinDate 23:59:59") > $time;
   }
 
   private function createTemporaryIDTable(array $ids): string {

@@ -12,7 +12,8 @@ use CRM_MembershipExtras_Service_MembershipTermFlag as MembershipTermFlag;
  */
 class CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag {
 
-  private const FREE_CONTRIBUTIONS = 'freeContributionPageContributions';
+  private const PAGE_SUBMITTED = 'contributionPageSubmitted';
+  private const PAGE_CONTRIBUTIONS = 'contributionPageContributions';
 
   /**
    * Runs after the back office Renew form is saved without a payment plan.
@@ -56,29 +57,43 @@ class CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag {
   }
 
   /**
-   * Remembers a free contribution that a contribution page created.
+   * Runs when the last form of a contribution page is built.
    *
-   * Core completes its order before it calls onContributionPage(), so its flags
-   * are created when the order starts.
+   * That is also done in the request that submits the page, before it creates
+   * the contribution. Webforms never build this form. They also set a
+   * contribution page on their contributions, but create their own flags.
+   */
+  public static function onContributionPageBuilt(): void {
+    Civi::$statics[ExtensionUtil::LONG_NAME][self::PAGE_SUBMITTED] = TRUE;
+  }
+
+  /**
+   * Remembers a contribution that a contribution page created in this request.
+   *
+   * Core doesn't always call onContributionPage() before it completes the
+   * order: not when the contribution is free, and not when the membership is a
+   * separate payment next to a donation of nothing. So the flags of a page that
+   * is paid at once are created when the order starts.
    *
    * @param CRM_Contribute_BAO_Contribution $contribution
    *
    * @see CRM_MembershipExtras_Hook_Config_OrderCompletion::onOrderCompleteStart()
    */
-  public static function rememberFreeContribution($contribution): void {
-    if (!empty($contribution->contribution_page_id) && (float) $contribution->total_amount === 0.0) {
-      Civi::$statics[ExtensionUtil::LONG_NAME][self::FREE_CONTRIBUTIONS][(int) $contribution->id] = TRUE;
+  public static function rememberPageContribution($contribution): void {
+    $isPageSubmitted = !empty(Civi::$statics[ExtensionUtil::LONG_NAME][self::PAGE_SUBMITTED]);
+    if ($isPageSubmitted && !empty($contribution->contribution_page_id)) {
+      Civi::$statics[ExtensionUtil::LONG_NAME][self::PAGE_CONTRIBUTIONS][(int) $contribution->id] = TRUE;
     }
   }
 
   /**
-   * Creates the flags of a free contribution page renewal.
+   * Creates the flags of a contribution page renewal that is paid at once.
    *
    * @param int $contributionID
    * @param int[] $membershipIDs
    */
-  public static function createForFreeContribution(int $contributionID, array $membershipIDs): void {
-    if (empty(Civi::$statics[ExtensionUtil::LONG_NAME][self::FREE_CONTRIBUTIONS][$contributionID])) {
+  public static function createForPageContribution(int $contributionID, array $membershipIDs): void {
+    if (empty(Civi::$statics[ExtensionUtil::LONG_NAME][self::PAGE_CONTRIBUTIONS][$contributionID])) {
       return;
     }
 

@@ -115,6 +115,61 @@ class CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlagTest extends CRM_M
     $this->assertEquals('Completed', $this->getContribution($flag['entity_id'])['contribution_status']);
   }
 
+  /**
+   * A page can take a donation and the membership as two payments. Core skips
+   * its first call of the postProcess hook when the donation is nothing.
+   *
+   * @dataProvider getSeparatePayments
+   */
+  public function testSeparateMembershipPaymentAddsOneTermWhenPaid(bool $isCard, ?int $donation): void {
+    $before = $this->createMembership('+1 month');
+    $this->createContributionPage($before['membership_type_id']);
+    $this->addSeparateDonation(10, 0);
+
+    $this->submitContributionPage($before['contact_id'], $before['membership_type_id'], $isCard ? $this->ids['PaymentProcessor']['dummy'] : 0, $donation);
+
+    $flag = $this->getOnlyFlag($before['id']);
+    if (!$isCard) {
+      $this->assertDatesNotMoved($before, 'Not paid yet:');
+      $this->pay($flag['entity_id']);
+    }
+    $this->assertEquals(self::FEE, $this->getContribution($flag['entity_id'])['total_amount']);
+    $this->assertEquals('Completed', $this->getContribution($flag['entity_id'])['contribution_status']);
+    $this->assertOneTermAdded($before);
+    $this->assertEquals($flag['entity_id'], $this->getOnlyFlag($before['id'])['applied_contribution_id']);
+  }
+
+  public function getSeparatePayments(): array {
+    return [
+      'card, donation of 10' => [TRUE, 10],
+      'card, donation of nothing' => [TRUE, 0],
+      'card, no donation chosen' => [TRUE, NULL],
+      'pay later, donation of 10' => [FALSE, 10],
+      'pay later, donation of nothing' => [FALSE, 0],
+    ];
+  }
+
+  /**
+   * A webform also sets a contribution page on its contribution, but it makes
+   * its own flags. Here it gave the term itself, or it is a sign-up.
+   */
+  public function testWebformContributionGetsNoFlagFromItsContributionPage(): void {
+    $type = $this->createMembershipType();
+    $this->createContributionPage($type['id']);
+    foreach ([self::FEE, 0] as $amount) {
+      $before = $this->createMembership('+1 month', ['membership_type_id' => $type['id']]);
+      $contributionID = $this->createUnpaidContribution([$before], [
+        'contribution_page_id' => $this->getContributionPageID(),
+        'total_amount' => $amount,
+      ]);
+
+      $this->pay($contributionID, 'Contribution.completetransaction');
+
+      $this->assertDatesNotMoved($before, "Amount $amount:");
+      $this->assertCount(0, $this->getFlags($before['id']));
+    }
+  }
+
   public function testFreeContributionPageRenewalAddsOneTerm(): void {
     $type = $this->createMembershipType(['minimum_fee' => 0]);
     $before = $this->createMembership('+1 month', ['membership_type_id' => $type['id']]);
@@ -228,14 +283,39 @@ class CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlagTest extends CRM_M
   }
 
   /**
+   * Makes the membership a separate payment, next to a donation.
+   */
+  private function addSeparateDonation(int ...$amounts): void {
+    CRM_Core_DAO::executeQuery('UPDATE civicrm_membership_block SET is_separate_payment = 1 WHERE entity_id = ' . $this->getContributionPageID());
+    CRM_Core_DAO::executeQuery('UPDATE civicrm_price_set SET is_quick_config = 1 WHERE id = ' . $this->ids['PriceSet']['Membership']);
+    $this->createTestEntity('PriceField', [
+      'price_set_id' => $this->ids['PriceSet']['Membership'],
+      'label' => 'Contribution Amount',
+      'html_type' => 'Radio',
+      'name' => 'contribution_amount',
+    ], 'contribution_amount');
+    foreach ($amounts as $amount) {
+      $this->createTestEntity('PriceFieldValue', [
+        'name' => "donation_$amount",
+        'label' => "Donation $amount",
+        'amount' => $amount,
+        'financial_type_id:name' => 'Donation',
+        'price_field_id' => $this->ids['PriceField']['contribution_amount'],
+      ], "donation_$amount");
+    }
+  }
+
+  /**
    * Submits a contribution page as a logged in member.
    *
    * @param int $contactID
    * @param int $membershipTypeID
    * @param int $paymentProcessorID
    *   0 for pay later.
+   * @param int|null $donation
+   *   One of the amounts given to addSeparateDonation().
    */
-  private function submitContributionPage(int $contactID, int $membershipTypeID, int $paymentProcessorID): void {
+  private function submitContributionPage(int $contactID, int $membershipTypeID, int $paymentProcessorID, ?int $donation = NULL): void {
     CRM_Core_Session::singleton()->set('userID', $contactID);
     $values = [
       'id' => $this->getContributionPageID(),
@@ -243,6 +323,9 @@ class CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlagTest extends CRM_M
       'payment_processor_id' => $paymentProcessorID,
       'email-5' => "member$contactID@example.org",
     ];
+    if ($donation !== NULL) {
+      $values['price_' . $this->ids['PriceField']['contribution_amount']] = $this->ids['PriceFieldValue']["donation_$donation"];
+    }
     if ($paymentProcessorID) {
       $values += [
         'credit_card_number' => '4111111111111111',

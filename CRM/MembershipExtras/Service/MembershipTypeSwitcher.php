@@ -2,6 +2,7 @@
 
 use CRM_MembershipExtras_Service_FinancialTransactionManager as FinancialTransactionManager;
 use CRM_MembershipExtras_BAO_ContributionRecurLineItem as ContributionRecurLineItem;
+use CRM_MembershipExtras_Service_MembershipTermFlag as MembershipTermFlag;
 
 class CRM_MembershipExtras_Service_MembershipTypeSwitcher {
 
@@ -75,6 +76,12 @@ class CRM_MembershipExtras_Service_MembershipTypeSwitcher {
     try {
       $this->endCurrentMembership();
       $this->newMembership = $this->createNewMembershipRecord();
+      // A renewal that isn't paid yet now renews the new membership.
+      MembershipTermFlag::moveUnusedFlag(
+        (int) $this->recurLineItemData['contribution_recur_id'],
+        (int) $this->recurLineItemData['entity_id'],
+        (int) $this->newMembership['id']
+      );
 
       if ($this->paymentType == self::PAYMENT_TYPE_UPDATE_PENDING_INSTALMENTS) {
         $this->adjustFuturePendingContributions();

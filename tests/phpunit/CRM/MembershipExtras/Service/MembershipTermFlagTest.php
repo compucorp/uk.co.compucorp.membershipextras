@@ -47,6 +47,68 @@ class CRM_MembershipExtras_Service_MembershipTermFlagTest extends CRM_Membership
     $this->assertCount(0, $this->getFlags($membership['id']));
   }
 
+  /**
+   * A member who re-joins with a plan has the new term at once. Sending the
+   * form again, because they left the payment page, isn't a second renewal.
+   */
+  public function testNoFlagWhenWebformIsSentAgainBeforeFirstPayment(): void {
+    [$firstPlan, $membership] = $this->createPlanThatGaveTerm();
+    $secondPlan = $this->createPaymentPlan('today', [$membership['membership_type_id']]);
+    $contributionID = $this->createUnpaidContribution([$membership]);
+
+    $log = $this->getCiviLogOf(function () use ($secondPlan, $contributionID, $membership) {
+      $this->assertFalse(MembershipTermFlag::createForPaymentPlan($secondPlan['id'], $membership['id'], MembershipTermFlag::SOURCE_WEBFORM));
+      $this->assertFalse(MembershipTermFlag::createForContribution($contributionID, $membership['id'], MembershipTermFlag::SOURCE_WEBFORM));
+    });
+
+    $this->assertStringContainsString("its current term comes from payment plan {$firstPlan['id']}", $log);
+    $this->pay($contributionID);
+    $this->assertDatesNotMoved($membership);
+  }
+
+  /**
+   * @dataProvider getPlansThatDoNotBlockRenewal
+   */
+  public function testFlagWhenWebformRenewalIsForNewTerm(string $change): void {
+    [$firstPlan, $membership] = $this->createPlanThatGaveTerm();
+    $id = $firstPlan['id'];
+    $statusID = fn($name) => CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $name);
+    if ($change === 'paid') {
+      $this->pay($firstPlan['contribution_ids'][0]);
+    }
+    elseif ($change === 'flagged') {
+      MembershipTermFlag::createForPaymentPlan($id, $membership['id'], MembershipTermFlag::SOURCE_RENEW_FORM);
+    }
+    else {
+      CRM_Core_DAO::executeQuery([
+        'cancelled' => "UPDATE civicrm_contribution_recur SET contribution_status_id = {$statusID('Cancelled')} WHERE id = $id",
+        'renewal job' => "UPDATE civicrm_contribution SET source = 'Offline Autorenewal: 2026-12-01 02:00:00' WHERE contribution_recur_id = $id",
+        'months ago' => "UPDATE civicrm_contribution_recur cr JOIN civicrm_membership m ON m.id = {$membership['id']} SET cr.create_date = NOW() - INTERVAL 10 MONTH, m.end_date = CURDATE() + INTERVAL 2 MONTH WHERE cr.id = $id",
+        'term not given' => "UPDATE civicrm_membership SET end_date = CURDATE() + INTERVAL 20 DAY WHERE id = {$membership['id']}",
+      ][$change]);
+    }
+    $secondPlan = $this->createPaymentPlan('today', [$membership['membership_type_id']]);
+
+    $this->assertTrue(MembershipTermFlag::createForPaymentPlan($secondPlan['id'], $membership['id'], MembershipTermFlag::SOURCE_WEBFORM));
+  }
+
+  public function getPlansThatDoNotBlockRenewal(): array {
+    return [
+      'an instalment of the first plan is paid' => ['paid'],
+      'the first plan is also waiting with a flag' => ['flagged'],
+      'the first plan is cancelled' => ['cancelled'],
+      'the renewal job made the first plan' => ['renewal job'],
+      'most of the term is over' => ['months ago'],
+      'the first plan did not give a term' => ['term not given'],
+    ];
+  }
+
+  private function createPlanThatGaveTerm(): array {
+    $plan = $this->createPaymentPlan('today', [$this->createMembershipType()['id']]);
+
+    return [$plan, $this->getMembership($plan['membership_ids'][0])];
+  }
+
   public function testFlagOfCancelledMembershipIsRejoin(): void {
     foreach (['Cancelled', 'Deceased'] as $status) {
       $membership = $this->createMembership('+1 month', ['status_id' => $status, 'is_override' => 1]);

@@ -220,6 +220,19 @@ abstract class CRM_MembershipExtras_Hook_Pre_MembershipPaymentTestHelper extends
       ->count();
   }
 
+  /**
+   * Gets what is written to the CiviCRM log while something runs.
+   */
+  protected function getCiviLogOf(callable $action): string {
+    $file = CRM_Core_Error::generateLogFileName('');
+    clearstatcache();
+    $start = file_exists($file) ? filesize($file) : 0;
+    $action();
+    clearstatcache();
+
+    return file_exists($file) ? (string) file_get_contents($file, FALSE, NULL, $start) : '';
+  }
+
   protected function assertDatesNotMoved(array $before, string $message = ''): void {
     $after = $this->getMembership((int) $before['id']);
     foreach (['join_date', 'start_date', 'end_date'] as $dateField) {

@@ -360,6 +360,53 @@ class CRM_MembershipExtras_Hook_Pre_MembershipPaymentTest extends CRM_Membership
   }
 
   /**
+   * A renewal that isn't paid yet when the type is switched renews the new
+   * membership. The old one has ended and must not come back.
+   *
+   * @dataProvider getPaymentRoutes
+   */
+  public function testUnpaidRenewalFollowsMembershipTypeSwitch(string $route): void {
+    $newType = $this->createMembershipType(['minimum_fee' => 60]);
+    $plan = $this->createPaymentPlan('-10 days', [$this->createMembershipType()['id']]);
+    $oldMembershipID = $plan['membership_ids'][0];
+    civicrm_api3('Membership', 'create', [
+      'id' => $oldMembershipID,
+      'start_date' => date('Y-m-d', strtotime('-11 months')),
+      'end_date' => date('Y-m-d', strtotime('+20 days')),
+    ]);
+    MembershipTermFlag::createForPaymentPlan($plan['id'], $oldMembershipID, MembershipTermFlag::SOURCE_WEBFORM);
+    $lineItemID = (int) CRM_Core_DAO::singleValueQuery('SELECT line_item_id FROM membershipextras_subscription_line WHERE contribution_recur_id = ' . $plan['id']);
+
+    (new CRM_MembershipExtras_Service_MembershipTypeSwitcher(
+      $lineItemID,
+      $newType['id'],
+      date('Y-m-d', strtotime('-1 day')),
+      CRM_MembershipExtras_Service_MembershipTypeSwitcher::PAYMENT_TYPE_UPDATE_PENDING_INSTALMENTS
+    ))->switchType();
+
+    $old = $this->getMembership($oldMembershipID);
+    $new = \Civi\Api4\Membership::get(FALSE)
+      ->addSelect('*', 'status_id:name')
+      ->addWhere('contact_id', '=', $old['contact_id'])
+      ->addWhere('membership_type_id', '=', $newType['id'])
+      ->execute()
+      ->single();
+    // The first instalment was due before the switch, so it is still for the
+    // old membership.
+    $this->pay($plan['contribution_ids'][0], $route);
+    $this->assertDatesNotMoved($old, 'Old membership, instalment 1:');
+    $this->assertDatesNotMoved($new, 'New membership, instalment 1:');
+
+    $this->pay($plan['contribution_ids'][1], $route);
+    $this->assertOneTermAdded($new);
+    $this->assertFlagUsedBy($plan['contribution_ids'][1]);
+
+    $this->pay($plan['contribution_ids'][2], $route);
+    $this->assertOneTermAdded($new, 'The next instalment adds nothing');
+    $this->assertDatesNotMoved($old, 'Old membership, instalment 3:');
+  }
+
+  /**
    * GoCardless records many payments in one run. One payment's contribution
    * must not decide what the next one does.
    */
@@ -393,6 +440,24 @@ class CRM_MembershipExtras_Hook_Pre_MembershipPaymentTest extends CRM_Membership
 
     civicrm_api3('Membership', 'create', ['id' => $plan['membership_ids'][0], 'end_date' => $newEndDate]);
 
+    $this->assertEquals($newEndDate, $this->getMembership($plan['membership_ids'][0])['end_date']);
+  }
+
+  /**
+   * CiviCRM can send hook_civicrm_config twice in one run. A payment that
+   * doesn't go through the API, such as a credit note or a free contribution
+   * page, must not leave its order behind then.
+   */
+  public function testMembershipEditIsLeftAloneWhenExtensionIsConfiguredTwice(): void {
+    $config = CRM_Core_Config::singleton();
+    membershipextras_civicrm_config($config);
+    $plan = $this->createPaymentPlan('-10 days', [$this->createMembershipType()['id']]);
+
+    CRM_Contribute_BAO_Contribution::completeOrder(['is_email_receipt' => 0], $plan['id'], $plan['contribution_ids'][0]);
+
+    $this->assertNull(OrderCompletion::getCompletingContributionID());
+    $newEndDate = date('Y-m-d', strtotime('+3 years'));
+    civicrm_api3('Membership', 'create', ['id' => $plan['membership_ids'][0], 'end_date' => $newEndDate]);
     $this->assertEquals($newEndDate, $this->getMembership($plan['membership_ids'][0])['end_date']);
   }
 

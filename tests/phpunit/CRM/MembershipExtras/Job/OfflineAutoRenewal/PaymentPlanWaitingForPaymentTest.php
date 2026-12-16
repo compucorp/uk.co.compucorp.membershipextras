@@ -35,8 +35,9 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlanWaitingForPaymentTe
     MembershipTermFlag::createForPaymentPlan($plan['id'], $before['id'], MembershipTermFlag::SOURCE_WEBFORM);
     $recordsBefore = $this->countPlansAndContributions($before['contact_id']);
 
-    (new $jobClass())->run();
+    $log = $this->getCiviLogOf(fn() => (new $jobClass())->run());
 
+    $this->assertMatchesRegularExpression("/Skipped the renewal of these payment plans.*: (\d+, )*{$plan['id']}\b/", $log);
     $this->assertDatesNotMoved($before);
     $this->assertEquals($recordsBefore, $this->countPlansAndContributions($before['contact_id']), 'No new plan or contribution');
 

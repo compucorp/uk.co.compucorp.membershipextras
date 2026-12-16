@@ -83,6 +83,13 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
     if (!$membership->fetch() || empty($membership->end_date) || $membership->status_name === 'Pending') {
       return FALSE;
     }
+    if ($source === self::SOURCE_WEBFORM) {
+      $unpaidPlanID = self::getUnpaidPaymentPlanOfCurrentTerm($membershipID, $entityTable === self::PAYMENT_PLAN_TABLE ? $entityID : 0);
+      if ($unpaidPlanID) {
+        Civi::log()->info("The renewal on {$entityTable} {$entityID} adds no term to membership {$membershipID}, because its current term comes from payment plan {$unpaidPlanID}, which is not paid yet");
+        return FALSE;
+      }
+    }
 
     $isRejoin = in_array($membership->status_name, CRM_MembershipExtras_Service_CancelledMembershipStatus::NAMES, TRUE);
 
@@ -105,6 +112,59 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
   }
 
   /**
+   * Gets the payment plan that gave the membership its current term, if nothing
+   * on it is paid yet.
+   *
+   * Signing up or re-joining with a payment plan gives the term at once. A
+   * member who leaves the payment page then and sends the webform again looks
+   * like a member who renews, but pays for the term they already have.
+   *
+   * A plan that gave the term was set up when more than half of that term was
+   * still ahead, and most of it still is. Plans of the renewal job don't count:
+   * a member whose plan was renewed can still choose to renew on a webform.
+   *
+   * @param int $membershipID
+   * @param int $newPaymentPlanID
+   *   The plan of the webform that was just sent, or 0.
+   *
+   * @return int|null
+   */
+  private static function getUnpaidPaymentPlanOfCurrentTerm(int $membershipID, int $newPaymentPlanID): ?int {
+    $planID = CRM_Core_DAO::singleValueQuery(
+      "SELECT cr.id
+         FROM civicrm_line_item li
+         JOIN civicrm_contribution c ON c.id = li.contribution_id
+         JOIN civicrm_contribution_recur cr ON cr.id = c.contribution_recur_id
+         JOIN civicrm_value_payment_plan_extra_attributes pa ON pa.entity_id = cr.id
+         JOIN civicrm_membership m ON m.id = li.entity_id
+         JOIN civicrm_membership_type mt ON mt.id = m.membership_type_id
+    LEFT JOIN " . self::TABLE . " f ON f.entity_table = %3 AND f.entity_id = cr.id AND f.membership_id = m.id
+        WHERE li.entity_table = 'civicrm_membership'
+          AND li.entity_id = %1
+          AND cr.id <> %2
+          AND cr.contribution_status_id <> %4
+          AND f.id IS NULL
+          AND DATEDIFF(m.end_date, cr.create_date) > mt.duration_interval * CASE mt.duration_unit WHEN 'day' THEN 1 WHEN 'month' THEN 30 ELSE 365 END / 2
+          AND DATEDIFF(%6, cr.create_date) < DATEDIFF(m.end_date, %6)
+     GROUP BY cr.id
+       HAVING SUM(c.contribution_status_id = %5) = 0
+          AND SUM(COALESCE(c.source, '') LIKE 'Offline Autorenewal%' OR COALESCE(c.source, '') LIKE 'Payment Scheme Autorenewal%') = 0
+     ORDER BY cr.id DESC
+        LIMIT 1",
+      [
+        1 => [$membershipID, 'Integer'],
+        2 => [$newPaymentPlanID, 'Integer'],
+        3 => [self::PAYMENT_PLAN_TABLE, 'String'],
+        4 => [CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', 'Cancelled'), 'Integer'],
+        5 => [CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', 'Completed'), 'Integer'],
+        6 => [CRM_Utils_Time::date('Y-m-d'), 'String'],
+      ]
+    );
+
+    return $planID ? (int) $planID : NULL;
+  }
+
+  /**
    * Gets the unused flags that a payment on a contribution can use.
    *
    * The rows are locked until the transaction ends, so two payments completed
@@ -120,7 +180,11 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
    *   one on its plan.
    */
   public static function lockUnusedFlags(int $contributionID, ?int $recurringContributionID, array $membershipIDs): array {
-    if (empty($membershipIDs) || !self::isInstalled()) {
+    if (empty($membershipIDs)) {
+      return [];
+    }
+    if (!self::isInstalled()) {
+      Civi::log()->error("Contribution {$contributionID} is paid before the Membership Extras upgrade has run, so it adds no term. Check the end date of membership " . implode(', ', $membershipIDs));
       return [];
     }
 
@@ -164,6 +228,31 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
   }
 
   /**
+   * Moves the unused flag of a payment plan to the membership that replaces the
+   * one it was created for.
+   *
+   * @param int $recurringContributionID
+   * @param int $oldMembershipID
+   * @param int $newMembershipID
+   */
+  public static function moveUnusedFlag(int $recurringContributionID, int $oldMembershipID, int $newMembershipID): void {
+    if (!self::isInstalled()) {
+      return;
+    }
+
+    CRM_Core_DAO::executeQuery(
+      'UPDATE ' . self::TABLE . ' SET membership_id = %1
+        WHERE entity_table = %2 AND entity_id = %3 AND membership_id = %4 AND applied_date IS NULL',
+      [
+        1 => [$newMembershipID, 'Integer'],
+        2 => [self::PAYMENT_PLAN_TABLE, 'String'],
+        3 => [$recurringContributionID, 'Integer'],
+        4 => [$oldMembershipID, 'Integer'],
+      ]
+    );
+  }
+
+  /**
    * Picks the payment plans that still wait for the payment of a term.
    *
    * Only memberships that would renew with the plan count. Otherwise a plan for
@@ -175,7 +264,7 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
    * @return int[]
    */
   public static function getPaymentPlansWaitingForPayment(array $recurringContributionIDs): array {
-    if (empty($recurringContributionIDs)) {
+    if (empty($recurringContributionIDs) || !self::isInstalled()) {
       return [];
     }
 

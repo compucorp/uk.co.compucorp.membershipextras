@@ -1,5 +1,6 @@
 <?php
 
+use CRM_MembershipExtras_Service_MembershipTermFlag as MembershipTermFlag;
 use CRM_MembershipExtras_Service_UnpaidRenewalFlagger as UnpaidRenewalFlagger;
 
 /**
@@ -104,9 +105,22 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlaggerTest extends CRM_Membersh
 
   public function testUnpaidSignUpGetsNoFlag(): void {
     $membership = $this->createLoggedMembership('+11 months', [['-10 days', '+11 months']]);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET join_date = '{$this->date('-10 days')}' WHERE id = {$membership['id']}");
     $this->createUnpaidContribution([$membership], ['receive_date' => $this->date('-10 days'), 'contribution_page_id' => $this->contributionPageID]);
 
     $this->assertDecision(UnpaidRenewalFlagger::NO_FLAG, $membership, 'sign-up');
+  }
+
+  /**
+   * A change log that starts later and a join date from years ago don't show a
+   * sign-up or a re-join, but its dates do.
+   */
+  public function testFullTermFromSetUpGetsNoFlag(): void {
+    $membership = $this->createLoggedMembership('+1 year -11 days', [['-10 days', '+1 year -11 days']]);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET join_date = '2019-03-01' WHERE id = {$membership['id']}");
+    $this->createUnpaidContribution([$membership], ['receive_date' => $this->date('-10 days'), 'contribution_page_id' => $this->contributionPageID]);
+
+    $this->assertDecision(UnpaidRenewalFlagger::NO_FLAG, $membership, 'full term');
   }
 
   /**
@@ -159,7 +173,8 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlaggerTest extends CRM_Membersh
     $this->createUnpaidContribution([$membership], ['receive_date' => $this->date('-10 days'), 'source' => $source]);
 
     $this->assertDecision(UnpaidRenewalFlagger::CHECK_BY_HAND, $membership, $reason);
-    (new UnpaidRenewalFlagger())->run();
+    $log = $this->getCiviLogOf(fn() => (new UnpaidRenewalFlagger())->run());
+    $this->assertStringContainsString("membership {$membership['id']}. ", $log, 'Staff can find it in the log');
     $this->assertCount(0, \Civi\Api4\MembershipTermFlag::get(FALSE)->addWhere('membership_id', '=', $membership['id'])->execute());
   }
 
@@ -172,6 +187,7 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlaggerTest extends CRM_Membersh
       'year given by staff months before the form was sent' => ['+1 year +20 days', [['-11 months', '+20 days'], ['-6 months', '+1 year +20 days']], $renewForm, 'More than half of its term'],
       'ended more than a year ago' => ['-14 months', [['-26 months', '-14 months']], $renewForm, 'more than a year ago'],
       'contribution added by hand' => ['+20 days', [['-11 months', '+20 days']], '', 'added by hand'],
+      'imported member, the renewal is the first log entry' => ['+20 days', [['-10 days', '+20 days']], $renewForm, 'do not go back'],
       'no log at all' => ['+20 days', [], $renewForm, 'nothing to compare'],
     ];
   }
@@ -191,6 +207,30 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlaggerTest extends CRM_Membersh
     $cancelled = CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', 'Cancelled');
     CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET contribution_status_id = $cancelled WHERE id = {$plan['id']}");
     $this->assertNull($this->getDecision($membership['id']), 'Cancelled plan');
+  }
+
+  /**
+   * A change log that was switched on after the renewal was set up doesn't say
+   * when the membership was created, unless it has the creation itself.
+   */
+  public function testChangeLogThatStartsLaterIsNoProofOfSignUp(): void {
+    $longStanding = $this->createLoggedMembership('+20 days', []);
+    $signUp = $this->createLoggedMembership('+11 months', []);
+    foreach ([$longStanding, $signUp] as $membership) {
+      $this->createUnpaidContribution([$membership], ['receive_date' => $this->date('-10 days'), 'contribution_page_id' => $this->contributionPageID]);
+    }
+    CRM_Core_DAO::executeQuery('CREATE TABLE log_civicrm_membership (id INT, end_date DATE, log_date TIMESTAMP, log_action VARCHAR(20))');
+    try {
+      foreach ([[$longStanding, 'Initialization', '-3 days'], [$signUp, 'Insert', '-10 days']] as [$membership, $action, $date]) {
+        CRM_Core_DAO::executeQuery("INSERT INTO log_civicrm_membership VALUES ({$membership['id']}, '{$membership['end_date']}', '{$this->date($date, 'Y-m-d H:i:s')}', '$action')");
+      }
+
+      $this->assertDecision(UnpaidRenewalFlagger::CHECK_BY_HAND, $longStanding, 'do not go back');
+      $this->assertDecision(UnpaidRenewalFlagger::NO_FLAG, $signUp, 'sign-up');
+    }
+    finally {
+      CRM_Core_DAO::executeQuery('DROP TABLE log_civicrm_membership');
+    }
   }
 
   /**
@@ -223,11 +263,38 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlaggerTest extends CRM_Membersh
 
   public function testUpgradeStepCreatesTableAndFlags(): void {
     $membership = $this->createLoggedMembership('+20 days', [['-11 months', '+20 days']]);
-    $this->createUnpaidContribution([$membership], ['receive_date' => $this->date('-10 days'), 'contribution_page_id' => $this->contributionPageID]);
+    $contributionID = $this->createUnpaidContribution([$membership], ['receive_date' => $this->date('-10 days'), 'contribution_page_id' => $this->contributionPageID]);
+    $paidBefore = $this->createUnpaidContribution([$this->createMembership('+1 month')]);
+    $newInstall = $this->getTableDefinition();
+    CRM_Core_DAO::executeQuery('DROP TABLE membershipextras_term_flag');
+    Civi::$statics[MembershipTermFlag::class] = [];
+    try {
+      // The new code is live before the upgrade has run.
+      $log = $this->getCiviLogOf(fn() => $this->pay($paidBefore));
+      $this->assertStringContainsString("Contribution $paidBefore is paid before the Membership Extras upgrade", $log);
+      $this->assertEquals('Completed', $this->getContribution($paidBefore)['contribution_status']);
+      $this->assertEquals([], MembershipTermFlag::getPaymentPlansWaitingForPayment([1]), 'The renewal job still runs');
 
-    (new CRM_MembershipExtras_Upgrader_Steps_Step0015())->apply();
+      // The upgrade creates the table on its own connection, so it waits for
+      // the test's transaction.
+      CRM_Core_DAO::executeQuery('COMMIT');
+      (new CRM_MembershipExtras_Upgrader_Steps_Step0015())->apply();
 
-    $this->assertEquals('release_fill', $this->getFlag($membership['id'])['source']);
+      $this->assertEquals($newInstall, $this->getTableDefinition(), 'The same table as on a new site');
+      $this->assertEquals($contributionID, $this->getFlag($membership['id'])['entity_id']);
+      $this->assertEquals('release_fill', $this->getFlag($membership['id'])['source']);
+    }
+    finally {
+      if (!CRM_Core_DAO::checkTableExists('membershipextras_term_flag')) {
+        CRM_Core_DAO::executeQuery($newInstall);
+      }
+    }
+  }
+
+  private function getTableDefinition(): string {
+    $table = CRM_Core_DAO::executeQuery('SHOW CREATE TABLE membershipextras_term_flag')->fetchAll()[0];
+
+    return preg_replace('/ AUTO_INCREMENT=\d+/', '', $table['Create_Table'] ?? $table['Create Table']);
   }
 
   private function createLoggedMembership(string $endDate, array $log): array {

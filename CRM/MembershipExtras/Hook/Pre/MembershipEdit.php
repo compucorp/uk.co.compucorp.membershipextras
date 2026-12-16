@@ -144,7 +144,7 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
       $before['join_date'],
       'now',
       TRUE,
-      $this->params['membership_type_id'] ?? NULL,
+      $this->params['membership_type_id'] ?? $before['membership_type_id'],
       $this->params
     );
     $this->params['status_id'] = $status['id'] ?? $before['status_id'];
