@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="iso-8859-1" ?>
+
+<table>
+  <base>CRM/MembershipExtras</base>
+  <class>MembershipTermFlag</class>
+  <name>membershipextras_term_flag</name>
+  <comment>An unused row means that the next payment completed on this contribution or payment plan adds one term to the membership. A used row is kept, so the same renewal never adds a second term.</comment>
+  <log>true</log>
+
+  <field>
+    <name>id</name>
+    <type>int unsigned</type>
+    <required>true</required>
+    <comment>Unique MembershipTermFlag ID</comment>
+    <html>
+      <type>Number</type>
+    </html>
+  </field>
+  <primaryKey>
+    <name>id</name>
+    <autoincrement>true</autoincrement>
+  </primaryKey>
+
+  <field>
+    <name>entity_table</name>
+    <title>Entity Table</title>
+    <type>varchar</type>
+    <length>64</length>
+    <required>true</required>
+    <comment>civicrm_contribution or civicrm_contribution_recur</comment>
+  </field>
+
+  <field>
+    <name>entity_id</name>
+    <title>Entity ID</title>
+    <type>int unsigned</type>
+    <required>true</required>
+    <comment>The contribution or payment plan that pays for the term</comment>
+  </field>
+
+  <field>
+    <name>membership_id</name>
+    <title>Membership ID</title>
+    <type>int unsigned</type>
+    <required>true</required>
+    <comment>The membership that gets the term</comment>
+  </field>
+  <foreignKey>
+    <name>membership_id</name>
+    <table>civicrm_membership</table>
+    <key>id</key>
+    <onDelete>CASCADE</onDelete>
+  </foreignKey>
+
+  <field>
+    <name>applied_date</name>
+    <title>Applied Date</title>
+    <type>datetime</type>
+    <comment>When the term was added. Empty until then</comment>
+  </field>
+
+  <field>
+    <name>applied_contribution_id</name>
+    <title>Applied Contribution ID</title>
+    <type>int unsigned</type>
+    <comment>The contribution whose payment added the term</comment>
+  </field>
+  <foreignKey>
+    <name>applied_contribution_id</name>
+    <table>civicrm_contribution</table>
+    <key>id</key>
+    <onDelete>SET NULL</onDelete>
+  </foreignKey>
+
+  <field>
+    <name>is_rejoin</name>
+    <title>Is Rejoin</title>
+    <type>boolean</type>
+    <required>true</required>
+    <default>0</default>
+    <comment>Was the membership cancelled when the renewal was set up?</comment>
+  </field>
+
+  <field>
+    <name>created_date</name>
+    <title>Created Date</title>
+    <type>timestamp</type>
+    <required>true</required>
+    <default>CURRENT_TIMESTAMP</default>
+    <comment>When the renewal was set up</comment>
+  </field>
+
+  <field>
+    <name>source</name>
+    <title>Source</title>
+    <type>varchar</type>
+    <length>64</length>
+    <comment>The step that created the flag: renew_form, webform, contribution_page or release_fill</comment>
+  </field>
+
+  <index>
+    <name>UI_entity_membership</name>
+    <fieldName>entity_table</fieldName>
+    <fieldName>entity_id</fieldName>
+    <fieldName>membership_id</fieldName>
+    <unique>true</unique>
+  </index>
+
+</table>
