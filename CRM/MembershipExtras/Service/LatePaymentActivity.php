@@ -27,7 +27,9 @@ class CRM_MembershipExtras_Service_LatePaymentActivity {
 
       self::create($contributionID, $chargeDate ?: CRM_Utils_Time::date('Y-m-d H:i:s'));
     }
-    catch (CRM_Core_Exception $e) {
+    catch (\Throwable $e) {
+      // Other extensions also run when an activity is added, e.g. CiviRules, so
+      // this can be any error.
       Civi::log()->error("The payment of contribution {$contributionID} came in after a cancellation and is recorded, but its activity could not be added: {$e->getMessage()}");
     }
   }

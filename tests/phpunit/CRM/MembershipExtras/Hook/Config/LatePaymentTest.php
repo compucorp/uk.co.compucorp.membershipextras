@@ -376,6 +376,30 @@ class CRM_MembershipExtras_Hook_Config_LatePaymentTest extends CRM_MembershipExt
     $this->assertEquals($before, $this->getMembershipRecords($membership['id']));
   }
 
+  public function testPaymentIsRecordedWhenActivityFails(): void {
+    $plan = $this->createPaymentPlan('-2 months', [$this->createMembershipType()['id']]);
+    $this->endMembership($plan['membership_ids'][0]);
+    $before = $this->getMembershipRecords($plan['membership_ids'][0]);
+    $typeID = CRM_Core_PseudoConstant::getKey('CRM_Activity_BAO_Activity', 'activity_type_id', 'payment_received_on_cancelled_plan');
+    $fail = function ($event) use ($typeID) {
+      if ($event->entity === 'Activity' && $event->action === 'create' && ($event->params['activity_type_id'] ?? NULL) == $typeID) {
+        throw new \RuntimeException('Another extension fails');
+      }
+    };
+    Civi::dispatcher()->addListener('hook_civicrm_pre', $fail);
+
+    try {
+      $log = $this->getCiviLogOf(fn() => $this->payLate($plan['contribution_ids'][0], 'Payment.create'));
+    }
+    finally {
+      Civi::dispatcher()->removeListener('hook_civicrm_pre', $fail);
+    }
+
+    $this->assertPaymentRecorded($plan['contribution_ids'][0]);
+    $this->assertEquals($before, $this->getMembershipRecords($plan['membership_ids'][0]));
+    $this->assertStringContainsString('its activity could not be added: Another extension fails', $log);
+  }
+
   public function testContributionHasOneActivityWhenItIsPaidAgainAfterRefund(): void {
     $membership = $this->createMembership('+1 month');
     $contributionID = $this->createUnpaidContribution([$membership]);
