@@ -74,7 +74,7 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
     }
 
     $membership = CRM_Core_DAO::executeQuery(
-      'SELECT m.end_date, ms.name AS status_name
+      'SELECT m.end_date, m.status_id, ms.name AS status_name
          FROM civicrm_membership m
          JOIN civicrm_membership_status ms ON ms.id = m.status_id
         WHERE m.id = %1',
@@ -91,7 +91,7 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
       }
     }
 
-    $isRejoin = in_array($membership->status_name, CRM_MembershipExtras_Service_CancelledMembershipStatus::NAMES, TRUE);
+    $isRejoin = CRM_MembershipExtras_Service_CancelledMembershipStatus::includes((int) $membership->status_id);
 
     // The unique key makes a second insert for the same renewal do nothing.
     $result = CRM_Core_DAO::executeQuery(

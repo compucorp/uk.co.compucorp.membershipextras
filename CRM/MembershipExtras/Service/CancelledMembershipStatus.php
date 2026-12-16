@@ -2,28 +2,70 @@
 
 /**
  * The membership statuses that mean the membership was ended on purpose.
+ *
+ * Staff choose them on the Payment Plan Settings page, because a site can have
+ * its own status for it next to core's Cancelled and Deceased.
  */
 class CRM_MembershipExtras_Service_CancelledMembershipStatus {
 
-  public const NAMES = ['Cancelled', 'Deceased'];
+  public const SETTING = 'membershipextras_paymentplan_cancelled_statuses';
+
+  private const DEFAULT_NAMES = ['Cancelled', 'Deceased'];
 
   /**
    * Gets the IDs of the statuses.
+   *
+   * Without a choice, Cancelled and Deceased count. An empty list would make
+   * every payment and the renewal job bring cancelled memberships back.
    *
    * @return int[]
    *   Never empty, so it is safe in a NOT IN condition.
    */
   public static function getIDs(): array {
-    $statusIDs = &Civi::$statics[__CLASS__]['ids'];
-    if (empty($statusIDs)) {
-      $statusIDs = \Civi\Api4\MembershipStatus::get(FALSE)
-        ->addSelect('id')
-        ->addWhere('name', 'IN', self::NAMES)
-        ->execute()
-        ->column('id');
+    $statusIDs = array_values(array_filter(array_map('intval', (array) Civi::settings()->get(self::SETTING))));
+
+    return $statusIDs ?: self::getDefaultIDsWithWarning();
+  }
+
+  /**
+   * Does a membership with this status count as cancelled?
+   */
+  public static function includes(int $statusID): bool {
+    return in_array($statusID, self::getIDs(), TRUE);
+  }
+
+  /**
+   * Chooses Cancelled and Deceased, unless staff already chose.
+   */
+  public static function saveDefault(): void {
+    if (empty(Civi::settings()->get(self::SETTING))) {
+      Civi::settings()->set(self::SETTING, self::getDefaultIDs());
+    }
+  }
+
+  /**
+   * @return int[]
+   */
+  private static function getDefaultIDs(): array {
+    return \Civi\Api4\MembershipStatus::get(FALSE)
+      ->addSelect('id')
+      ->addWhere('name', 'IN', self::DEFAULT_NAMES)
+      ->addOrderBy('id')
+      ->execute()
+      ->column('id');
+  }
+
+  /**
+   * Looks the default statuses up by name, once per request.
+   */
+  private static function getDefaultIDsWithWarning(): array {
+    $statusIDs = &Civi::$statics[__CLASS__]['defaultIDs'];
+    if ($statusIDs === NULL) {
+      Civi::log()->warning('Membership Extras: no membership statuses are chosen in "Membership statuses that count as cancelled" on the Payment Plan Settings page, so Cancelled and Deceased are used.');
+      $statusIDs = self::getDefaultIDs() ?: [0];
     }
 
-    return $statusIDs ?: [0];
+    return $statusIDs;
   }
 
 }
