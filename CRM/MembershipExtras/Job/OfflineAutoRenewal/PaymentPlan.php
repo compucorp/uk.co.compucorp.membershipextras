@@ -764,6 +764,9 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
   /**
    * Returns existing membership ID for contact and given membership type.
    *
+   * A cancelled one isn't used: the new period would be billed, but its payments
+   * leave a cancelled membership as it is. The member gets a new one instead.
+   *
    * @param array $lineItem
    * @param array $priceFieldValue
    *
@@ -786,6 +789,7 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
       'sequential' => 1,
       'contact_id' => $this->currentRecurringContribution['contact_id'],
       'membership_type_id' => $priceFieldValue['membership_type_id'],
+      'status_id' => ['NOT IN' => CancelledMembershipStatus::getIDs()],
       'options' => ['sort' => 'id desc'],
     ]);
 

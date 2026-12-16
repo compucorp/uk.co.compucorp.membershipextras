@@ -223,6 +223,41 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_CancelledMembershipRenewalTest
   }
 
   /**
+   * Staff can add a membership to the next period that the contact cancelled
+   * before, e.g. when a member wants CEnv again from next year.
+   *
+   * @dataProvider getPlanTypesAndStatuses
+   */
+  public function testMembershipAddedForNextPeriodIsNewWhenOldOneIsCancelled(string $frequency, string $jobClass, string $status): void {
+    $type = $this->createMembershipType();
+    $plan = $this->createDuePlan($frequency, $jobClass, [$this->createMembershipType()['id']]);
+    $live = $this->getMembership($plan['membership_ids'][0]);
+    $cancelled = $this->createMembership('-6 months', ['contact_id' => $live['contact_id'], 'membership_type_id' => $type['id']]);
+    $this->endMembership($cancelled['id'], $status);
+    $before = $this->getMembershipRecords($cancelled['id']);
+    $this->addMembershipToNextPeriod($plan, $type['id']);
+
+    $this->runJob($jobClass);
+
+    $this->assertOneTermAdded($live);
+    $this->assertEquals($before, $this->getMembershipRecords($cancelled['id']));
+    $added = \Civi\Api4\Membership::get(FALSE)
+      ->addSelect('*', 'status_id:name')
+      ->addWhere('contact_id', '=', $live['contact_id'])
+      ->addWhere('id', '>', $cancelled['id'])
+      ->execute()
+      ->single();
+    $this->assertEquals($type['id'], $added['membership_type_id']);
+    $this->assertNewPeriodPaysFor([$live, $added], $plan);
+
+    $this->payLate((int) $this->getNewContributions($plan)[0]['id']);
+
+    $this->assertNotContains($this->getMembership($added['id'])['status_id:name'], ['Cancelled', 'Deceased']);
+    $this->assertDatesNotMoved($added);
+    $this->assertEquals($before, $this->getMembershipRecords($cancelled['id']));
+  }
+
+  /**
    * An empty setting must not stop the job, and must not renew cancelled
    * memberships.
    */
@@ -295,6 +330,29 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_CancelledMembershipRenewalTest
       'contribution_recur_id' => $plan['id'],
       'line_item_id' => $lineItem['id'],
       'start_date' => date('Y-m-d', strtotime('-1 year')),
+      'auto_renew' => 1,
+    ]);
+  }
+
+  /**
+   * Adds a membership on the next period tab of View/Modify Future Instalments.
+   */
+  private function addMembershipToNextPeriod(array $plan, int $membershipTypeID): void {
+    $priceFieldValue = $this->getPriceFieldValue($membershipTypeID);
+    $lineItem = CRM_MembershipExtras_Test_Fabricator_LineItem::fabricate([
+      'entity_table' => 'civicrm_contribution_recur',
+      'entity_id' => $plan['id'],
+      'price_field_id' => $priceFieldValue['price_field_id'],
+      'price_field_value_id' => $priceFieldValue['id'],
+      'label' => $priceFieldValue['label'],
+      'qty' => 1,
+      'unit_price' => self::FEE / 12,
+      'line_total' => self::FEE / 12,
+      'financial_type_id' => 'Member Dues',
+    ]);
+    CRM_MembershipExtras_Test_Fabricator_RecurringLineItem::fabricate([
+      'contribution_recur_id' => $plan['id'],
+      'line_item_id' => $lineItem['id'],
       'auto_renew' => 1,
     ]);
   }

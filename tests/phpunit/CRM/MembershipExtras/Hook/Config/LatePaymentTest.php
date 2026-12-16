@@ -400,6 +400,95 @@ class CRM_MembershipExtras_Hook_Config_LatePaymentTest extends CRM_MembershipExt
     $this->assertStringContainsString('its activity could not be added: Another extension fails', $log);
   }
 
+  /**
+   * A failed API call marks the transaction to be rolled back, also when the
+   * extension that made the call catches the error. That must not undo the
+   * payment.
+   *
+   * @dataProvider getPaymentRoutes
+   */
+  public function testPaymentIsNotUndoneByApiCallThatFailsOnActivity(string $route): void {
+    $plan = $this->createPaymentPlan('-2 months', [$this->createMembershipType()['id']]);
+    $this->endMembership($plan['membership_ids'][0]);
+    $typeID = CRM_Core_PseudoConstant::getKey('CRM_Activity_BAO_Activity', 'activity_type_id', self::ACTIVITY_TYPE);
+    $calls = 0;
+    $callApi = function ($event) use ($typeID, &$calls) {
+      if ($event->entity === 'Activity' && $event->action === 'create' && $event->object->activity_type_id == $typeID) {
+        $calls++;
+        try {
+          civicrm_api3('EntityTag', 'create', ['entity_table' => 'civicrm_activity', 'entity_id' => $event->id, 'tag_id' => 'no such tag']);
+        }
+        catch (CRM_Core_Exception $e) {
+          // As an extension does that doesn't want to get in the way.
+        }
+      }
+    };
+    Civi::dispatcher()->addListener('hook_civicrm_post', $callApi);
+    // The transaction around a test is always rolled back, so this needs one of
+    // its own.
+    $transaction = new CRM_Core_Transaction(TRUE);
+
+    try {
+      $log = $this->getCiviLogOf(fn() => $this->payLate($plan['contribution_ids'][0], $route));
+      $isPaymentKept = CRM_Core_Transaction::willCommit();
+    }
+    finally {
+      $transaction->commit();
+      Civi::dispatcher()->removeListener('hook_civicrm_post', $callApi);
+    }
+
+    $this->assertEquals(1, $calls);
+    $this->assertTrue($isPaymentKept, 'The payment is not going to be rolled back');
+    $this->assertPaymentRecorded($plan['contribution_ids'][0]);
+    $this->assertCount(0, $this->getLatePaymentActivities($plan['contribution_ids'][0]));
+    $this->assertStringContainsString('its activity could not be added', $log);
+  }
+
+  /**
+   * Finance Extras records a credit note as a payment, with this call. No money
+   * came in, so there is nothing for staff to refund.
+   */
+  public function testCreditNoteAddsNoActivity(): void {
+    civicrm_api3('OptionValue', 'create', ['option_group_id' => 'payment_instrument', 'name' => 'credit_note', 'label' => 'Credit Note']);
+    $plan = $this->createPaymentPlan('-2 months', [$this->createMembershipType()['id']]);
+    $this->endMembership($plan['membership_ids'][0]);
+    $this->setPlanStatus($plan['id'], 'Cancelled');
+    $before = $this->getMembershipRecords($plan['membership_ids'][0]);
+    [$creditedID, $paidID] = $plan['contribution_ids'];
+
+    foreach ([[$creditedID, 10, 'credit_note'], [$paidID, 4, 'credit_note'], [$paidID, 6, 'EFT']] as [$contributionID, $amount, $paymentMethod]) {
+      CRM_Financial_BAO_Payment::create([
+        'contribution_id' => $contributionID,
+        'total_amount' => $amount,
+        'trxn_date' => date('YmdHis'),
+        'payment_instrument_id' => CRM_Core_PseudoConstant::getKey('CRM_Financial_DAO_FinancialTrxn', 'payment_instrument_id', $paymentMethod),
+        'is_send_contribution_notification' => FALSE,
+      ]);
+    }
+
+    $this->assertPaymentRecorded($creditedID);
+    $this->assertPaymentRecorded($paidID);
+    $this->assertEquals($before, $this->getMembershipRecords($plan['membership_ids'][0]));
+    $this->assertCount(0, $this->getLatePaymentActivities($creditedID));
+    $activities = $this->getLatePaymentActivities($paidID);
+    $this->assertCount(1, $activities, 'Money came in for the rest of this one');
+    $this->assertStringContainsString('6.00', $activities[0]['details']);
+  }
+
+  public function testActivityOfPaymentInTestModeIsInTestMode(): void {
+    $membership = $this->createMembership('+1 month');
+    $contributionID = $this->createUnpaidContribution([$membership], ['is_test' => 1]);
+    $this->endMembership($membership['id']);
+
+    $this->payLate($contributionID, 'Contribution.completetransaction');
+
+    $activities = CRM_Core_DAO::executeQuery(
+      "SELECT is_test FROM civicrm_activity WHERE source_record_id = %1 AND subject = 'Payment received on cancelled plan'",
+      [1 => [$contributionID, 'Integer']]
+    )->fetchAll();
+    $this->assertEquals([['is_test' => 1]], $activities);
+  }
+
   public function testContributionHasOneActivityWhenItIsPaidAgainAfterRefund(): void {
     $membership = $this->createMembership('+1 month');
     $contributionID = $this->createUnpaidContribution([$membership]);
@@ -471,6 +560,42 @@ class CRM_MembershipExtras_Hook_Config_LatePaymentTest extends CRM_MembershipExt
     $this->assertNotEquals('Cancelled', $this->getMembership($before['id'])['status_id:name']);
     $this->assertOneTermAdded($before);
     $this->assertCount(0, $this->getLatePaymentActivities($contributionID));
+  }
+
+  /**
+   * @dataProvider getPaymentRoutes
+   */
+  public function testCancelledLifetimeMembershipComesBackWithoutEndDate(string $route): void {
+    $membership = $this->createLifetimeMembership();
+    $this->endMembership($membership['id']);
+    $renewalID = $this->createUnpaidContribution([$membership]);
+    $this->assertTrue(MembershipTermFlag::createForContribution($renewalID, $membership['id'], MembershipTermFlag::SOURCE_WEBFORM));
+
+    $this->withoutWarningForMissingEndDate(fn() => $this->payLate($renewalID, $route));
+
+    $after = $this->getMembership($membership['id']);
+    $this->assertEquals('Current', $after['status_id:name']);
+    $this->assertNull($after['end_date']);
+    $this->assertEquals('1', $this->getFlagUse($membership['id']));
+    $this->assertCount(0, $this->getLatePaymentActivities($renewalID));
+  }
+
+  /**
+   * @dataProvider getPaymentRoutes
+   */
+  public function testCancelledLifetimeMembershipIsLeftAloneNextToLiveOne(string $route): void {
+    $cancelled = $this->createLifetimeMembership();
+    $live = $this->createMembership('+1 month', ['contact_id' => $cancelled['contact_id']]);
+    $contributionID = $this->createUnpaidContribution([$cancelled, $live]);
+    MembershipTermFlag::createForContribution($contributionID, $live['id'], MembershipTermFlag::SOURCE_WEBFORM);
+    $this->endMembership($cancelled['id']);
+    $before = $this->getMembershipRecords($cancelled['id'])['membership'];
+
+    $this->withoutWarningForMissingEndDate(fn() => $this->payLate($contributionID, $route));
+
+    $this->assertEquals($before, $this->getMembershipRecords($cancelled['id'])['membership']);
+    $this->assertOneTermAdded($live);
+    $this->assertCount(1, $this->getLatePaymentActivities($contributionID));
   }
 
   /**
@@ -673,6 +798,29 @@ class CRM_MembershipExtras_Hook_Config_LatePaymentTest extends CRM_MembershipExt
     }
     finally {
       Civi::dispatcher()->removeListener('hook_civicrm_alterMailParams', $capture);
+    }
+  }
+
+  private function createLifetimeMembership(): array {
+    $type = $this->createMembershipType(['duration_unit' => 'lifetime']);
+    $membership = $this->createMembership('+1 month', ['membership_type_id' => $type['id'], 'end_date' => NULL]);
+    $this->assertNull($membership['end_date']);
+
+    return $membership;
+  }
+
+  /**
+   * Core reads the end date of a membership that has none, and PHP warns about
+   * that. PHPUnit would turn the warning into an exception, and core then stops
+   * before it saves the membership.
+   */
+  private function withoutWarningForMissingEndDate(callable $action): void {
+    set_error_handler(fn($number, $message) => $message === 'Undefined array key "end_date"', E_WARNING);
+    try {
+      $action();
+    }
+    finally {
+      restore_error_handler();
     }
   }
 

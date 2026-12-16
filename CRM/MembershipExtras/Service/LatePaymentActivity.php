@@ -13,7 +13,10 @@ class CRM_MembershipExtras_Service_LatePaymentActivity {
    * Adds the activity to the contact, once per contribution.
    *
    * A problem with the activity is logged and doesn't stop the payment, because
-   * the money was really taken and has to be recorded.
+   * the money was really taken and has to be recorded. The activity has its own
+   * savepoint for that: an API call that fails while it is added, e.g. in
+   * another extension, marks the transaction it runs in to be rolled back, even
+   * when the error is caught. Without the savepoint that is the payment's.
    *
    * @param int $contributionID
    * @param string|null $chargeDate
@@ -21,11 +24,24 @@ class CRM_MembershipExtras_Service_LatePaymentActivity {
    */
   public static function add(int $contributionID, ?string $chargeDate): void {
     try {
-      if (self::exists($contributionID)) {
+      if (self::exists($contributionID) || self::isPaidWithCreditNote($contributionID)) {
         return;
       }
 
-      self::create($contributionID, $chargeDate ?: CRM_Utils_Time::date('Y-m-d H:i:s'));
+      $transaction = new CRM_Core_Transaction(TRUE);
+      try {
+        self::create($contributionID, $chargeDate ?: CRM_Utils_Time::date('Y-m-d H:i:s'));
+        if (!CRM_Core_Transaction::willCommit()) {
+          throw new CRM_Core_Exception('something that runs when an activity is added has failed');
+        }
+      }
+      catch (\Throwable $e) {
+        $transaction->rollback();
+        throw $e;
+      }
+      finally {
+        $transaction->commit();
+      }
     }
     catch (\Throwable $e) {
       // Other extensions also run when an activity is added, e.g. CiviRules, so
@@ -43,9 +59,28 @@ class CRM_MembershipExtras_Service_LatePaymentActivity {
       ->count() > 0;
   }
 
+  /**
+   * Was the contribution paid off with a credit note?
+   *
+   * Finance Extras records a credit note as a payment, but no money came in, so
+   * there is nothing to refund.
+   */
+  private static function isPaidWithCreditNote(int $contributionID): bool {
+    $contributionTotal = (float) CRM_Core_DAO::getFieldValue('CRM_Contribute_DAO_Contribution', $contributionID, 'total_amount');
+    if (CRM_Contribute_BAO_Contribution::getContributionBalance($contributionID, $contributionTotal) > 0) {
+      // The payment isn't stored yet, see getAmount().
+      return FALSE;
+    }
+
+    $paymentMethodID = self::getLastPayment($contributionID)['payment_instrument_id'] ?? NULL;
+
+    return $paymentMethodID
+      && CRM_Core_PseudoConstant::getName('CRM_Financial_DAO_FinancialTrxn', 'payment_instrument_id', $paymentMethodID) === 'credit_note';
+  }
+
   private static function create(int $contributionID, string $chargeDate): void {
     $contribution = \Civi\Api4\Contribution::get(FALSE)
-      ->addSelect('contact_id', 'total_amount', 'receive_date', 'currency', 'contribution_recur_id')
+      ->addSelect('contact_id', 'total_amount', 'receive_date', 'currency', 'contribution_recur_id', 'is_test')
       ->addWhere('id', '=', $contributionID)
       ->addWhere('is_test', 'IN', [TRUE, FALSE])
       ->execute()
@@ -71,6 +106,7 @@ class CRM_MembershipExtras_Service_LatePaymentActivity {
       ->addValue('source_contact_id', $contribution['contact_id'])
       ->addValue('target_contact_id', [$contribution['contact_id']])
       ->addValue('source_record_id', $contributionID)
+      ->addValue('is_test', $contribution['is_test'])
       ->execute();
   }
 
@@ -87,8 +123,12 @@ class CRM_MembershipExtras_Service_LatePaymentActivity {
       return $balance;
     }
 
-    return (float) CRM_Core_DAO::singleValueQuery(
-      "SELECT ft.total_amount
+    return (float) (self::getLastPayment($contributionID)['total_amount'] ?? 0);
+  }
+
+  private static function getLastPayment(int $contributionID): array {
+    $payments = CRM_Core_DAO::executeQuery(
+      "SELECT ft.total_amount, ft.payment_instrument_id
          FROM civicrm_financial_trxn ft
          JOIN civicrm_entity_financial_trxn eft ON eft.financial_trxn_id = ft.id
         WHERE eft.entity_table = 'civicrm_contribution'
@@ -97,7 +137,9 @@ class CRM_MembershipExtras_Service_LatePaymentActivity {
      ORDER BY ft.id DESC
         LIMIT 1",
       [1 => [$contributionID, 'Integer']]
-    );
+    )->fetchAll();
+
+    return $payments[0] ?? [];
   }
 
 }

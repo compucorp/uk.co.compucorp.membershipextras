@@ -25,12 +25,24 @@ class CRM_MembershipExtras_Form_PaymentPlanSettingsTest extends BaseHeadlessTest
   }
 
   public function testStaffCanChooseCancelledStatuses(): void {
-    $graceID = CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Grace');
+    $resignedID = $this->createStatus('Resigned');
     $cancelledID = CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
 
-    $this->submit([CancelledMembershipStatus::SETTING => [$graceID, $cancelledID]]);
+    $this->submit([CancelledMembershipStatus::SETTING => [$resignedID, $cancelledID]]);
 
-    $this->assertEqualsCanonicalizing([$graceID, $cancelledID], CancelledMembershipStatus::getIDs());
+    $this->assertEqualsCanonicalizing([$resignedID, $cancelledID], CancelledMembershipStatus::getIDs());
+  }
+
+  /**
+   * With Expired, for example, a member who pays a renewal after the end date
+   * would get nothing for it.
+   */
+  public function testStatusesFromDatesAreNotOffered(): void {
+    $this->createStatus('Resigned');
+
+    $labels = array_values(CancelledMembershipStatus::getOptions());
+
+    $this->assertEqualsCanonicalizing(['Cancelled', 'Deceased', 'Resigned'], $labels);
   }
 
   /**
@@ -43,6 +55,13 @@ class CRM_MembershipExtras_Form_PaymentPlanSettingsTest extends BaseHeadlessTest
 
     $this->assertEmpty(Civi::settings()->get(CancelledMembershipStatus::SETTING));
     $this->assertEquals($daysToRenewInAdvance, Civi::settings()->get('membershipextras_paymentplan_days_to_renew_in_advance'));
+  }
+
+  private function createStatus(string $name): int {
+    return (int) \Civi\Api4\MembershipStatus::create(FALSE)
+      ->setValues(['name' => $name, 'label' => $name, 'is_current_member' => FALSE, 'is_admin' => TRUE, 'is_active' => TRUE])
+      ->execute()
+      ->single()['id'];
   }
 
   private function submit(array $values): void {

@@ -13,6 +13,13 @@ class CRM_MembershipExtras_Service_CancelledMembershipStatus {
   private const DEFAULT_NAMES = ['Cancelled', 'Deceased'];
 
   /**
+   * The statuses that a membership gets from its dates, or while it waits for
+   * its first payment. Nobody ended these memberships, so a payment has to be
+   * able to renew or activate them.
+   */
+  private const NEVER_CANCELLED_NAMES = ['New', 'Current', 'Grace', 'Expired', 'Pending', 'current_renewed', 'future_start'];
+
+  /**
    * Gets the IDs of the statuses.
    *
    * Without a choice, Cancelled and Deceased count. An empty list would make
@@ -32,6 +39,23 @@ class CRM_MembershipExtras_Service_CancelledMembershipStatus {
    */
   public static function includes(int $statusID): bool {
     return in_array($statusID, self::getIDs(), TRUE);
+  }
+
+  /**
+   * Gets the statuses that staff can choose from.
+   *
+   * @return string[]
+   *   Labels, keyed by status ID.
+   */
+  public static function getOptions(): array {
+    return \Civi\Api4\MembershipStatus::get(FALSE)
+      ->addSelect('id', 'label')
+      ->addWhere('is_active', '=', TRUE)
+      ->addWhere('name', 'NOT IN', self::NEVER_CANCELLED_NAMES)
+      ->addOrderBy('weight')
+      ->execute()
+      ->indexBy('id')
+      ->column('label');
   }
 
   /**

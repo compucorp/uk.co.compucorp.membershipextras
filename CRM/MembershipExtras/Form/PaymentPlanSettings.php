@@ -99,7 +99,7 @@ class CRM_MembershipExtras_Form_PaymentPlanSettings extends CRM_Core_Form {
       $field['html_type'],
       $field['name'],
       ts($field['title']),
-      CRM_Member_PseudoConstant::membershipStatus(NULL, NULL, 'label'),
+      CRM_MembershipExtras_Service_CancelledMembershipStatus::getOptions(),
       $field['is_required'],
       $field['extra_attributes']
     );

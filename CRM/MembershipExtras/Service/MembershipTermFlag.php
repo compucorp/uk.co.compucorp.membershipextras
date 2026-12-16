@@ -66,7 +66,8 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
    *
    * A Pending membership gets none, because its payment activates it with the
    * dates it already has. Neither does a membership without an end date, such
-   * as a lifetime one, because there is nothing to extend.
+   * as a lifetime one, because there is nothing to extend. If it was cancelled
+   * it does get one, because the payment makes it live again.
    */
   private static function create(string $entityTable, int $entityID, int $membershipID, string $source): bool {
     if (!self::isInstalled()) {
@@ -80,13 +81,17 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
         WHERE m.id = %1',
       [1 => [$membershipID, 'Integer']]
     );
-    if (!$membership->fetch() || empty($membership->end_date) || $membership->status_name === 'Pending') {
+    if (!$membership->fetch() || $membership->status_name === 'Pending') {
       return FALSE;
     }
 
     // A cancelled member who comes back pays for a new term, whatever the old
     // plan gave them.
     $isRejoin = CRM_MembershipExtras_Service_CancelledMembershipStatus::includes((int) $membership->status_id);
+    if (empty($membership->end_date) && !$isRejoin) {
+      return FALSE;
+    }
+
     if ($source === self::SOURCE_WEBFORM && !$isRejoin) {
       $unpaidPlanID = self::getUnpaidPaymentPlanOfCurrentTerm($membershipID, $entityTable === self::PAYMENT_PLAN_TABLE ? $entityID : 0);
       if ($unpaidPlanID) {

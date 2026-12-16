@@ -382,10 +382,15 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
 
   /**
    * Marks a flag as used, if core did move the end date.
+   *
+   * A membership that had no end date, such as a lifetime one, only has a flag
+   * when the member comes back after a cancellation. It is live again then, and
+   * there is no date to check.
    */
   private static function useFlagIfTermWasAdded(array $order, int $membershipID): void {
+    $endDateBefore = $order['memberships'][$membershipID]['end_date'];
     $endDate = CRM_Core_DAO::getFieldValue('CRM_Member_DAO_Membership', $membershipID, 'end_date', 'id', TRUE);
-    if (strtotime((string) $endDate) > strtotime((string) $order['memberships'][$membershipID]['end_date'])) {
+    if (empty($endDateBefore) || strtotime((string) $endDate) > strtotime($endDateBefore)) {
       MembershipTermFlag::markAsUsed($order['flags'][$membershipID], $order['contribution_id']);
       return;
     }
