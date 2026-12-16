@@ -208,6 +208,58 @@ class CRM_MembershipExtras_Hook_PostProcess_UpdateSubscriptionTest extends BaseH
   }
 
   /**
+   * The pre hook removes the next date from every API and DAO update of a
+   * plan, so a date a staff user changes on the form must still be saved by
+   * the form's own direct SQL write.
+   */
+  public function testChangingNextScheduledContributionDateOnFormSavesTheNewDate() {
+    $paymentPlanMembershipOrder = new CRM_MembershipExtras_Test_Entity_PaymentPlanMembershipOrder();
+    $paymentPlanMembershipOrder->membershipStartDate = date('Y-01-01');
+    $paymentPlanMembershipOrder->paymentPlanFrequency = 'Yearly';
+    $paymentPlanMembershipOrder->paymentPlanStatus = 'Completed';
+    $paymentPlanMembershipOrder->nextContributionDate = date('Y-01-01', strtotime('+1 year'));
+    $paymentPlanMembershipOrder->lineItems[] = [
+      'entity_table' => 'civicrm_membership',
+      'price_field_id' => $this->testRollingMembershipTypePriceFieldValue['price_field_id'],
+      'price_field_value_id' => $this->testRollingMembershipTypePriceFieldValue['id'],
+      'label' => $this->testRollingMembershipType['name'],
+      'qty' => 1,
+      'unit_price' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'line_total' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'financial_type_id' => 'Member Dues',
+      'non_deductible_amount' => 0,
+    ];
+    $paymentPlan = CRM_MembershipExtras_Test_Fabricator_PaymentPlanOrder::fabricate($paymentPlanMembershipOrder);
+    $cycleDay = civicrm_api3('ContributionRecur', 'getvalue', [
+      'return' => 'cycle_day',
+      'id' => $paymentPlan['id'],
+    ]);
+    $newNextDate = date('Y-01-01', strtotime('+2 years'));
+
+    $this->updateSubscriptionForm->set('crid', $paymentPlan['id']);
+    $this->updateSubscriptionForm->buildForm();
+    $this->updateSubscriptionForm->set('auto_renew', 1);
+    $this->updateSubscriptionForm->set('old_cycle_day', $cycleDay);
+    $this->updateSubscriptionForm->set('old_payment_instrument_id', $this->eftPaymentInstrumentID);
+    $this->updateSubscriptionForm->setVar('_submitValues', [
+      'old_cycle_day' => $cycleDay,
+      'cycle_day' => $cycleDay,
+      'auto_renew' => 1,
+      'payment_instrument_id' => $this->eftPaymentInstrumentID,
+      'next_sched_contribution_date' => $newNextDate,
+    ]);
+
+    $updateHook = new CRM_MembershipExtras_Hook_PostProcess_UpdateSubscription($this->updateSubscriptionForm);
+    $updateHook->postProcess();
+
+    $nextContributionDate = CRM_Core_DAO::singleValueQuery(
+      'SELECT next_sched_contribution_date FROM civicrm_contribution_recur WHERE id = %1',
+      [1 => [$paymentPlan['id'], 'Integer']]
+    );
+    $this->assertEquals($newNextDate . ' 00:00:00', $nextContributionDate);
+  }
+
+  /**
    * Completes the given installment.
    *
    * @param $installmentID

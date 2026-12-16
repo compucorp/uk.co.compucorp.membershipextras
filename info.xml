@@ -8,8 +8,8 @@
     <author>Compuco</author>
     <email>hello@compuco.io</email>
   </maintainer>
-  <releaseDate>2026-11-29</releaseDate>
-  <version>7.3.0-beta1</version>
+  <releaseDate>2026-12-03</releaseDate>
+  <version>7.3.0</version>
   <develStage>stable</develStage>
   <compatibility>
     <ver>5.51</ver>
