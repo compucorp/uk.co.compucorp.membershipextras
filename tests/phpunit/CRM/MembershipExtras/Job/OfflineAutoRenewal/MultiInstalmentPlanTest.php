@@ -88,7 +88,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultiInstalmentPlanTest extend
   public function testRenewalWithNonOfflinePaymentProcessorPaymentPlanWillNotRenew() {
     civicrm_api3('PaymentProcessor', 'create', [
       'payment_processor_type_id' => 'Dummy',
-      'financial_account_id' => 'Payment Processor Account',
+      'financial_account_id' => $this->getFinancialAccountID('Payment Processor Account'),
       'title' => 'Dummy Processor',
       'name' => 'Dummy Processor',
       'domain_id' => 1,
@@ -553,6 +553,60 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultiInstalmentPlanTest extend
     $isAllMembershipPaymentRecordsCreated = $isAllMembershipPaymentRecordsCreated && count($createdMemberships) == 2;
 
     $this->assertTrue($isAllMembershipPaymentRecordsCreated);
+  }
+
+  /**
+   * Multiple-instalment renewals also date the new plan from the next
+   * scheduled contribution date, so the same skip applies.
+   */
+  public function testPlanWithNoNextDateIsSkippedAndPlansQueuedAfterItStillRenew() {
+    $planWithNoNextDate = $this->createDueMonthlyPlan();
+    $this->setNextScheduledContributionDate($planWithNoNextDate['id'], NULL);
+    $healthyPlan = $this->createDueMonthlyPlan();
+    $membershipBefore = civicrm_api3('Membership', 'get', [
+      'sequential' => 1,
+      'contribution_recur_id' => $planWithNoNextDate['id'],
+    ])['values'][0];
+    $this->markCiviLog();
+
+    $multipleInstalmentRenewal = new MultipleInstalmentRenewalJob();
+    $multipleInstalmentRenewal->run();
+
+    $log = $this->getCiviLogSinceMark();
+    $this->assertNull($this->getTheNewRecurContributionIdFromCurrentOne($planWithNoNextDate['id']));
+    $membershipAfter = civicrm_api3('Membership', 'getsingle', ['id' => $membershipBefore['id']]);
+    $this->assertEquals($membershipBefore['end_date'], $membershipAfter['end_date']);
+    $this->assertEquals($planWithNoNextDate['id'], $membershipAfter['contribution_recur_id']);
+    $this->assertStringContainsString($this->getSkippedRenewalWarning($planWithNoNextDate['id']), $log);
+
+    $this->assertTrue($this->isPaymentPlanMembershipRenewed($healthyPlan['id'], '+1 year -1 day'));
+    $this->assertStringNotContainsString($this->getSkippedRenewalWarning($healthyPlan['id']), $log);
+  }
+
+  /**
+   * Creates a paid monthly plan whose membership ended yesterday, so it is
+   * due for renewal today.
+   *
+   * @return array
+   */
+  private function createDueMonthlyPlan() {
+    $paymentPlanMembershipOrder = new PaymentPlanMembershipOrder();
+    $paymentPlanMembershipOrder->membershipStartDate = date('Y-m-d', strtotime('-1 year'));
+    $paymentPlanMembershipOrder->paymentPlanFrequency = 'Monthly';
+    $paymentPlanMembershipOrder->paymentPlanStatus = 'Completed';
+    $paymentPlanMembershipOrder->lineItems[] = [
+      'entity_table' => 'civicrm_membership',
+      'price_field_id' => $this->testRollingMembershipTypePriceFieldValue['price_field_id'],
+      'price_field_value_id' => $this->testRollingMembershipTypePriceFieldValue['id'],
+      'label' => $this->testRollingMembershipType['name'],
+      'qty' => 1,
+      'unit_price' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'line_total' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'financial_type_id' => 'Member Dues',
+      'non_deductible_amount' => 0,
+    ];
+
+    return PaymentPlanOrderFabricator::fabricate($paymentPlanMembershipOrder);
   }
 
   private function isPaymentPlanMembershipRenewed($paymentPlanId, $expectedNewEndDateOffset) {

@@ -24,13 +24,11 @@ Allows staff to modify a member benefits during the current membership period - 
 CiviCRM has support for many payment processors, including several Direct Debit payment processors. With these “online” payment processors, when the membership comes to renew, the logic is actually managed by the payment processor in order to renew the membership and take next years payment. CiviCRM doesn’t however have any functionality for memberships where the payment is “offline” i.e. some Direct Debit processes or where you invoice clients in advance of receiving the payment. With Membership extras CiviCRM now fully supports offline automated renewal including sending email notifications with invoices for payment. We also have created a new offline batch direct debit export module which allows for full management of high volume direct debits through export processes.
 
 ## Supported versions of CiviCRM
-This extension is designed and tested with a specific (and patched) version of CiviCRM and may have unforeseen issues if used with different (including later) versions.
+This extension requires CiviCRM 5.51 or later (the minimum set in `info.xml`). It is designed and tested with Compuco's patched builds of CiviCRM, which can be found on the [compucorp/civicrm-core releases page](https://github.com/compucorp/civicrm-core/releases), and may have unforeseen issues on other builds.
 
-In the extension info.xml file, see the “comments” field where we specify the currently supported version of CiviCRM and have a download link to the correct version.
+The automated tests run on CiviCRM 6.4.1 with the Compuco patches applied, PHP 8.3 (the `compucorp/php-fpm.civicrm:8.3` image), MySQL 8.0 and PHPUnit 9.
 
-Compuco normally undertakes to update the compatible version shortly after a new CiviCRM security release.
-
-If you are already on the mentioned version of CiviCRM and this is the first time you use this extension, please see [Here](https://docs.civicrm.org/sysadmin/en/latest/customize/extensions/ "CiviCRM Extensions Installation") for full instructions and information on how to set and configure extensions.
+If this is the first time you use this extension, please see [Here](https://docs.civicrm.org/sysadmin/en/latest/customize/extensions/ "CiviCRM Extensions Installation") for full instructions and information on how to set and configure extensions.
 
 ### If I am a user
 You can get the latest release of Membership Extras from [CiviCRM extension directory page](https://civicrm.org/extensions/membership-extras) or our [Github repository release page](https://github.com/compucorp/uk.co.compucorp.membershipextras/releases).
@@ -41,6 +39,22 @@ If you are using Drupal and you would like to use Membership Extras with Webform
 You can get the bleeding edge version of the extension by downloading [the repository](https://github.com/compucorp/uk.co.compucorp.membershipextras) and checking out the master branch.
 
 Also, the repository of our webform companion Drupal module is [here](https://github.com/compucorp/webform_civicrm_membership_extras).
+
+#### Running the tests
+The PHPUnit tests are headless and need a CiviCRM site with this extension enabled and a separate, empty test database. The `Tests` workflow in `.github/workflows/tests.yml` builds one with buildkit, applies the Compuco patches from the `6.4.1-patches` branch of [compucorp/civicrm-core](https://github.com/compucorp/civicrm-core), and then runs:
+
+```bash
+civibuild create drupal-clean --civi-ver 6.4.1 --cms-ver 7.100 --web-root $PWD/site
+cd site/web/sites/all/modules/civicrm/tools/extensions
+git clone https://github.com/compucorp/uk.co.compucorp.membershipextras.git
+cv en uk.co.compucorp.membershipextras
+```
+
+Point `$GLOBALS['_CV']['TEST_DB_DSN']` in `civicrm.settings.php` at the test database, then run from the extension directory:
+
+```bash
+phpunit9
+```
 
 ## Do I need to configure Membership Extras?
 **Note: This extension disables the core extension "Contribution Cancel Action" by default, it does not function properly with it being installed**

@@ -106,9 +106,15 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecur {
    * This also means that Membershipextras cannot alter the value of
    * this field through DAO or API, but rather through direct SQL query
    * or otherwise the value will be unset here.
+   *
+   * The key is removed whatever its value, including an empty one, so core
+   * cannot clear the field either. CiviCRM core clears it when it thinks a
+   * plan has reached its number of instalments, and in CiviCRM 6.4
+   * (ContributionRecur::add() going through CRM_Core_DAO::writeRecord())
+   * core's 'null' reaches this hook as an empty string.
    */
   private function preventUpdatingNextScheduledContributionDate() {
-    if (!empty($this->params['next_sched_contribution_date'])) {
+    if (array_key_exists('next_sched_contribution_date', $this->params)) {
       unset($this->params['next_sched_contribution_date']);
     }
   }
@@ -154,9 +160,7 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecur {
       return;
     }
 
-    $contributionStatus = CRM_Contribute_PseudoConstant::contributionStatus(NULL, 'name');
-    $statusID = array_search($newStatus, $contributionStatus);
-    $this->params['contribution_status_id'] = $statusID;
+    $this->params['contribution_status_id'] = CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $newStatus);
 
     if ($newStatus === PaymentPlanStatusCalculator::CONTRIBUTION_STATUS_COMPLETED && $this->recurringContribution['installments'] > 1) {
       $this->params['end_date'] = $this->generateNewPaymentPlanEndDate();
