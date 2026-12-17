@@ -217,6 +217,69 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecurTest extends BaseHeadlessTe
     $this->assertNull($this->getNextScheduledContributionDate($paymentPlan['id']));
   }
 
+  public function testCancelledMembershipPlanIsNotMarkedAsCompleted() {
+    $paymentPlan = $this->createPaymentPlan('Monthly', date('Y-m-d', strtotime('+1 year')));
+    $this->forcePaymentPlanStatus($paymentPlan['id'], 'Cancelled');
+
+    $paymentPlanParams = [
+      'contribution_status_id' => $this->getContributionStatusId('Completed'),
+      'end_date' => 'now',
+      'next_sched_contribution_date' => NULL,
+    ];
+
+    $hook = new CRM_MembershipExtras_Hook_Pre_ContributionRecur('edit', $paymentPlan['id'], $paymentPlanParams);
+    $hook->preProcess();
+
+    $this->assertArrayNotHasKey('contribution_status_id', $paymentPlanParams);
+    $this->assertArrayNotHasKey('end_date', $paymentPlanParams);
+    $this->assertArrayNotHasKey('next_sched_contribution_date', $paymentPlanParams);
+  }
+
+  public function testCancelledRecurringContributionNotLinkedToMembershipCanBeMarkedAsCompleted() {
+    $recurringContributionID = civicrm_api3('ContributionRecur', 'create', [
+      'contact_id' => 1,
+      'amount' => 10,
+      'frequency_interval' => 1,
+      'payment_processor_id' => 'Offline Recurring Contribution',
+      'contribution_status_id' => 'Cancelled',
+    ])['id'];
+
+    $completedStatusId = $this->getContributionStatusId('Completed');
+    $paymentPlanParams = ['contribution_status_id' => $completedStatusId];
+
+    $hook = new CRM_MembershipExtras_Hook_Pre_ContributionRecur('edit', $recurringContributionID, $paymentPlanParams);
+    $hook->preProcess();
+
+    $this->assertEquals($completedStatusId, $paymentPlanParams['contribution_status_id']);
+  }
+
+  public function testPaymentOnCancelledMembershipPlanKeepsThePlanCancelled() {
+    $paymentPlan = $this->createPaymentPlan('Yearly', date('Y-m-d', strtotime('+1 year')));
+    $this->forcePaymentPlanStatus($paymentPlan['id'], 'Cancelled');
+    $planBeforePayment = civicrm_api3('ContributionRecur', 'getsingle', ['id' => $paymentPlan['id']]);
+
+    $contribution = civicrm_api3('Contribution', 'getsingle', [
+      'contribution_recur_id' => $paymentPlan['id'],
+    ]);
+    civicrm_api3('Payment', 'create', [
+      'contribution_id' => $contribution['id'],
+      'total_amount' => $contribution['total_amount'],
+      'trxn_date' => date('Y-m-d H:i:s'),
+      'is_send_contribution_notification' => 0,
+    ]);
+
+    $contributionStatus = civicrm_api3('Contribution', 'getvalue', [
+      'id' => $contribution['id'],
+      'return' => 'contribution_status_id',
+    ]);
+    $planAfterPayment = civicrm_api3('ContributionRecur', 'getsingle', ['id' => $paymentPlan['id']]);
+
+    $this->assertEquals($this->getContributionStatusId('Completed'), $contributionStatus);
+    $this->assertEquals($this->getContributionStatusId('Cancelled'), $planAfterPayment['contribution_status_id']);
+    $this->assertEquals($planBeforePayment['end_date'] ?? NULL, $planAfterPayment['end_date'] ?? NULL);
+    $this->assertEquals($planBeforePayment['next_sched_contribution_date'] ?? NULL, $planAfterPayment['next_sched_contribution_date'] ?? NULL);
+  }
+
   /**
    * Creates a payment plan with pending contributions dated today, and sets
    * its next scheduled contribution date.
@@ -393,6 +456,20 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecurTest extends BaseHeadlessTe
       $expectedStatus,
       CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $statusId)
     );
+  }
+
+  /**
+   * The pre-hook rectifies statuses set through the API, so this uses SQL.
+   */
+  private function forcePaymentPlanStatus($recurringContributionId, $status) {
+    CRM_Core_DAO::executeQuery('UPDATE civicrm_contribution_recur SET contribution_status_id = %1 WHERE id = %2', [
+      1 => [$this->getContributionStatusId($status), 'Integer'],
+      2 => [$recurringContributionId, 'Integer'],
+    ]);
+  }
+
+  private function getContributionStatusId($name) {
+    return CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $name);
   }
 
 }
