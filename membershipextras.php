@@ -12,8 +12,7 @@ use CRM_MembershipExtras_ExtensionUtil as E;
 function membershipextras_civicrm_config(&$config) {
   _membershipextras_civix_civicrm_config($config);
 
-  Civi::dispatcher()->addListener('civi.api.prepare', ['CRM_MembershipExtras_Hook_Config_APIWrapper_PaymentAPI', 'preApiCall']);
-  Civi::dispatcher()->addListener('civi.api.prepare', ['CRM_MembershipExtras_Hook_Config_APIWrapper_ContributionCompleteTransactionAPI', 'preApiCall']);
+  CRM_MembershipExtras_Hook_Config_OrderCompletion::register(Civi::dispatcher());
 }
 
 /**
@@ -78,28 +77,10 @@ function membershipextras_civicrm_navigationMenu(&$menu) {
  * @link http://wiki.civicrm.org/confluence/display/CRMDOC/hook_civicrm_pre
  */
 function membershipextras_civicrm_pre($op, $objectName, $id, &$params) {
-  /**
-   * We store the contribution ID in a static variable because we
-   * need it for CRM_MembershipExtras_Hook_PreEdit_Membership class
-   * to be able to determine the correct recurring contribution ID in
-   * case there was more than one recurring contribution.
-   * It is not that pretty solution but there is no much
-   * options for now.
-   */
-  static $contributionID = NULL;
   static $lineItemCount = [];
-  if ($op === 'edit' && $objectName === 'Contribution') {
-    $contributionID = $id;
-  }
 
   if ($objectName === 'Membership' && $op == 'edit') {
-    if (!empty(Civi::$statics[E::LONG_NAME]['resetContributionID'])) {
-      $contributionID = NULL;
-      unset(Civi::$statics[E::LONG_NAME]['resetContributionID']);
-    }
-
-    $paymentType = Civi::$statics[E::LONG_NAME]['paymentType'] ?? '';
-    $membershipPreHook = new CRM_MembershipExtras_Hook_Pre_MembershipEdit($id, $params, $contributionID, $paymentType);
+    $membershipPreHook = new CRM_MembershipExtras_Hook_Pre_MembershipEdit($id, $params);
     $membershipPreHook->preProcess();
   }
 
@@ -158,6 +139,18 @@ function membershipextras_civicrm_post($op, $objectName, $objectId, &$objectRef)
     $membershipPaymentPostHook = new CRM_MembershipExtras_Hook_Post_MembershipPayment($op, $objectId, $objectRef);
     $membershipPaymentPostHook->postProcess();
   }
+
+  if ($objectName === 'Contribution' && $op === 'create') {
+    CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag::rememberPageContribution($objectRef);
+  }
+
+  if ($objectName === 'Contribution' && $op === 'edit') {
+    CRM_MembershipExtras_Hook_Config_OrderCompletion::onContributionSaved((int) $objectId);
+  }
+
+  if ($op === 'delete') {
+    CRM_MembershipExtras_Service_MembershipTermFlag::deleteForObject($objectName, (int) $objectId);
+  }
 }
 
 /**
@@ -173,6 +166,10 @@ function membershipextras_civicrm_postProcess($formName, &$form) {
       CRM_Utils_Request::retrieve('contribution_type_toggle', 'String') === 'payment_plan';
 
     if (!$contributionIsPaymentPlan) {
+      if ($isRenewAction) {
+        CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag::onMembershipRenewal($form);
+      }
+
       return;
     }
 
@@ -185,6 +182,10 @@ function membershipextras_civicrm_postProcess($formName, &$form) {
       $offlineAutoRenewProcessor->postProcess();
     }
 
+  }
+
+  if ($formName === 'CRM_Contribute_Form_Contribution_Confirm') {
+    CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag::onContributionPage($form);
   }
 
   if ($formName === 'CRM_Contribute_Form_UpdateSubscription') {
@@ -242,13 +243,13 @@ function membershipextras_civicrm_buildForm($formName, &$form) {
     $contributionEditHook->buildForm();
   }
 
-  if ($formName == 'CRM_Contribute_Form_AdditionalPayment') {
-    Civi::$statics[E::LONG_NAME]['paymentType'] = $form->getVar('_paymentType');
-  }
-
   if ($formName === 'CRM_Price_Form_Option' || $formName === 'CRM_Price_Form_Field') {
     $priceFieldHook = new CRM_MembershipExtras_Hook_BuildForm_PriceOptionEdit($form);
     $priceFieldHook->buildForm();
+  }
+
+  if ($formName === 'CRM_Contribute_Form_Contribution_Confirm') {
+    CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag::onContributionPageBuilt();
   }
 }
 

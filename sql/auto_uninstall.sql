@@ -11,6 +11,7 @@ DELETE FROM civicrm_line_item WHERE `id` IN (
     FROM membershipextras_subscription_line
 );
 DROP TABLE IF EXISTS `membershipextras_payment_scheme`;
+DROP TABLE IF EXISTS `membershipextras_term_flag`;
 DROP TABLE IF EXISTS `membershipextras_subscription_line`;
 
 -- /*******************************************************

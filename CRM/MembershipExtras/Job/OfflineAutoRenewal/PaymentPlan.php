@@ -5,6 +5,7 @@ use Civi\Api4\Membership;
 use Civi\Api4\UserJob;
 use CRM_MembershipExtras_Service_MoneyUtilities as MoneyUtilities;
 use CRM_MembershipExtras_Service_MembershipEndDateCalculator as MembershipEndDateCalculator;
+use CRM_MembershipExtras_Service_MembershipTermFlag as MembershipTermFlag;
 use CRM_MembershipExtras_SettingsManager as SettingsManager;
 use CRM_MembershipExtras_Hook_CustomDispatch_PostOfflineAutoRenewal as PostOfflineAutoRenewalDispatcher;
 use CRM_MembershipExtras_Hook_CustomDispatch_CalculateMembershipMinimumFee as CalculateMembershipMinimumFeeHook;
@@ -233,7 +234,7 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
    */
   public function run() {
     self::$failedRenewals = [];
-    $paymentPlans = $this->getRecurringContributions();
+    $paymentPlans = $this->skipPaymentPlansWaitingForPayment($this->getRecurringContributions());
 
     // A failing plan must not stop the renewal of the plans queued after it,
     // so failed items are logged and dropped instead of aborting the queue.
@@ -266,6 +267,32 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
     $this->throwIfAnyRenewalFailed();
 
     return TRUE;
+  }
+
+  /**
+   * Leaves out the payment plans that still wait for the payment of a term.
+   *
+   * A member who renews with a new payment plan on a webform keeps the old end
+   * date until the first payment, so the plan looks due for renewal. Renewing
+   * it here would give one free term, and the payment would add another.
+   *
+   * @param array $paymentPlans
+   *   As returned by getRecurringContributions().
+   *
+   * @return array
+   */
+  private function skipPaymentPlansWaitingForPayment(array $paymentPlans) {
+    $waitingPlanIDs = MembershipTermFlag::getPaymentPlansWaitingForPayment(array_column($paymentPlans, 'contribution_recur_id'));
+    if (empty($waitingPlanIDs)) {
+      return $paymentPlans;
+    }
+
+    \Civi::log()->info('Skipped the renewal of these payment plans, because the first payment of their current term is not completed yet: ' . implode(', ', $waitingPlanIDs));
+
+    return array_values(array_filter(
+      $paymentPlans,
+      fn($paymentPlan) => !in_array((int) $paymentPlan['contribution_recur_id'], $waitingPlanIDs, TRUE)
+    ));
   }
 
   /**
