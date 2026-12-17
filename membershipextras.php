@@ -84,6 +84,11 @@ function membershipextras_civicrm_pre($op, $objectName, $id, &$params) {
     $membershipPreHook->preProcess();
   }
 
+  if ($objectName === 'Participant' && $op == 'edit') {
+    $participantPreHook = new CRM_MembershipExtras_Hook_Pre_ParticipantEdit((int) $id, $params);
+    $participantPreHook->preProcess();
+  }
+
   static $isFirstPaymentPlanContribution = TRUE;
   $isPaymentPlanPayment = CRM_MembershipExtras_Helper_InstalmentSchedule::isPaymentPlanPayment();
   $isContributionCreation = ($objectName === 'Contribution' && $op === 'create');

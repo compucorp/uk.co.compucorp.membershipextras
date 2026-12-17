@@ -117,7 +117,8 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlagger {
     LEFT JOIN civicrm_value_payment_plan_extra_attributes pa ON pa.entity_id = cr.id
         WHERE c.contribution_status_id IN (%1)
           AND c.is_test = 0
-          AND ms.name NOT IN ('Pending', 'Cancelled', 'Deceased')
+          AND ms.name <> 'Pending'
+          AND m.status_id NOT IN (%3)
           AND m.end_date IS NOT NULL
           AND m.owner_membership_id IS NULL
           AND (cr.id IS NULL OR cr.contribution_status_id <> %2)
@@ -125,6 +126,7 @@ class CRM_MembershipExtras_Service_UnpaidRenewalFlagger {
       [
         1 => [implode(',', $this->getUnpaidStatusIDs()), 'CommaSeparatedIntegers'],
         2 => [CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', 'Cancelled'), 'Integer'],
+        3 => [implode(',', CRM_MembershipExtras_Service_CancelledMembershipStatus::getIDs()), 'CommaSeparatedIntegers'],
       ]
     );
 

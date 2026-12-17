@@ -24,7 +24,8 @@ class CRM_MembershipExtras_Service_PaymentScheme_PaymentPlanScheduleGenerator {
    *     the 'charge_date' is calculated based on "base_time, time_to_add" format. The
    *    "base_time" can be:
    *      A- a token in case it is surrounded by {},  for now we will only support 1 token which is {next_period_start_date}
-   *         ,which is the max end date among all the memberships that are part of the payment plan + 1 day.
+   *         ,which is the max end date among all the memberships that are part of the payment plan + 1 day. Cancelled
+   *         memberships don't count, unless all of them are cancelled.
    *      B- Or anything that DateTime constructor accepts.
    *    And "time_to_add" is any string that DateTime::modify() accepts, which will be added
    *     to or subtracted from the "base_time"
@@ -86,12 +87,18 @@ class CRM_MembershipExtras_Service_PaymentScheme_PaymentPlanScheduleGenerator {
    * which is the time of next membership renewal start
    * date.
    *
+   * A cancelled membership has no next renewal, so it only
+   * counts when there is nothing else to go on.
+   *
    * @return mixed|null
    */
   private function getMaxMembershipEndDate() {
     $query = '
       SELECT
-      max(m.end_date) as max_membership_end_date
+      COALESCE(
+        MAX(CASE WHEN m.status_id NOT IN (%2) THEN m.end_date END),
+        MAX(m.end_date)
+      ) as max_membership_end_date
       FROM civicrm_contribution_recur cr
       INNER JOIN civicrm_contribution c ON cr.id = c.contribution_recur_id
       INNER JOIN civicrm_membership_payment cm ON c.id = cm.contribution_id
@@ -101,6 +108,7 @@ class CRM_MembershipExtras_Service_PaymentScheme_PaymentPlanScheduleGenerator {
     ';
     $result = CRM_Core_DAO::executeQuery($query, [
       1 => [$this->contributionRecurId, 'Integer'],
+      2 => [implode(',', CRM_MembershipExtras_Service_CancelledMembershipStatus::getIDs()), 'CommaSeparatedIntegers'],
     ]);
 
     if (!$result->fetch()) {
