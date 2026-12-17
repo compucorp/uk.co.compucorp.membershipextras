@@ -142,6 +142,7 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
       'allowed' => [],
       'is_renewing' => TRUE,
     ];
+    self::forgetWhenTransactionEnds($contributionID);
   }
 
   /**
@@ -171,6 +172,42 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
     if ($order !== NULL && !$order['is_renewing'] && $order['contribution_id'] === $contributionID) {
       $stack = &self::getStack();
       $stack = array_slice($stack, 0, self::getCurrentOrderIndex());
+    }
+  }
+
+  /**
+   * Forgets an order that failed, when the transaction it ran in ends.
+   *
+   * Such an order never gets to onContributionSaved(). Without an API call
+   * around it, e.g. in a PayPal message, it would stay for the rest of the run,
+   * and a membership that is edited after it, such as by the renewal job in the
+   * same cron run, would be treated as one that is being paid.
+   *
+   * A commit counts too, because core doesn't always roll a failed order back.
+   */
+  private static function forgetWhenTransactionEnds(int $contributionID): void {
+    $transaction = \Civi\Core\Transaction\Manager::singleton()->getFrame();
+    if ($transaction === NULL) {
+      return;
+    }
+
+    foreach ([CRM_Core_Transaction::PHASE_POST_COMMIT, CRM_Core_Transaction::PHASE_POST_ROLLBACK] as $phase) {
+      $transaction->addCallback($phase, [__CLASS__, 'onTransactionEnd'], [$contributionID]);
+    }
+  }
+
+  /**
+   * Runs after the transaction of an order ended.
+   *
+   * An order that was completed is no longer on the stack at this point.
+   */
+  public static function onTransactionEnd(int $contributionID): void {
+    $stack = &self::getStack();
+    foreach ($stack as $index => $entry) {
+      if (($entry['contribution_id'] ?? NULL) === $contributionID) {
+        $stack = array_slice($stack, 0, $index);
+        return;
+      }
     }
   }
 
