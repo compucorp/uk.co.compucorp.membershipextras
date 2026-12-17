@@ -490,6 +490,52 @@ class CRM_MembershipExtras_Hook_Pre_MembershipPaymentTest extends CRM_Membership
   }
 
   /**
+   * A PayPal message, for example, completes the order without an API call. The
+   * next job in the same cron run must still be able to renew the membership.
+   *
+   * @dataProvider getTransactionEnds
+   */
+  public function testFailedPaymentOutsideApiLeavesNothingBehind(bool $isRolledBack): void {
+    $before = $this->createMembership('+1 month');
+    $contributionID = $this->createUnpaidContribution([$before]);
+    $failPayment = function () {
+      throw new CRM_Core_Exception('The order fails after it started');
+    };
+    Civi::dispatcher()->addListener('civi.order.complete', $failPayment, 50);
+    // The order has its own transaction on a site. Here it needs a savepoint,
+    // because the test already runs in a transaction.
+    $transaction = new CRM_Core_Transaction(TRUE);
+
+    try {
+      CRM_Contribute_BAO_Contribution::completeOrder(['is_email_receipt' => 0], NULL, $contributionID);
+      $this->fail('The payment should have failed');
+    }
+    catch (CRM_Core_Exception $e) {
+      $this->assertStringContainsString('The order fails', $e->getMessage());
+      if ($isRolledBack) {
+        $transaction->rollback();
+      }
+    }
+    finally {
+      $transaction->commit();
+      Civi::dispatcher()->removeListener('civi.order.complete', $failPayment);
+    }
+
+    $this->assertNull(OrderCompletion::getCompletingContributionID());
+    $this->assertFalse(OrderCompletion::isRenewingMemberships());
+    $newEndDate = date('Y-m-d', strtotime($before['end_date'] . ' +1 year'));
+    civicrm_api3('Membership', 'create', ['id' => $before['id'], 'end_date' => $newEndDate]);
+    $this->assertEquals($newEndDate, $this->getMembership($before['id'])['end_date']);
+  }
+
+  public function getTransactionEnds(): array {
+    return [
+      'committed' => [FALSE],
+      'rolled back' => [TRUE],
+    ];
+  }
+
+  /**
    * A term isn't used up when core could not save the membership.
    */
   public function testFlagStaysUnusedWhenMembershipIsNotSaved(): void {
