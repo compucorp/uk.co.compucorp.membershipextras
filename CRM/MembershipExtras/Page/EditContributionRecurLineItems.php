@@ -251,12 +251,19 @@ class CRM_MembershipExtras_Page_EditContributionRecurLineItems extends CRM_Core_
       'start_date' => ['IS NOT NULL' => 1],
     ];
 
+    // A plan with one instalment is used again every year, so the lines of its
+    // previous years have an end date. The lines of a cancelled plan get one
+    // when it is cancelled, and they still have to be shown.
     $installments = CRM_Utils_Array::value('installments', $this->contribRecur, 1);
-    if ($installments <= 1) {
+    if ($installments <= 1 && !$this->isCancelled()) {
       $conditions['end_date'] = ['IS NULL' => 1];
     }
 
     return $this->getLineItems($conditions);
+  }
+
+  private function isCancelled(): bool {
+    return CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $this->contribRecur['contribution_status_id']) === 'Cancelled';
   }
 
   private function setCurrentLineItemMembershipTypes() {

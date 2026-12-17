@@ -1,0 +1,160 @@
+<?php
+
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationException as CancellationException;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier as Classifier;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate as Mandate;
+
+/**
+ * @group headless
+ */
+class CRM_MembershipExtras_Service_RecurringContributionCancellation_MandateTest extends BaseHeadlessTest implements \Civi\Test\HookInterface {
+
+  use CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationTestTrait;
+
+  /**
+   * What the extension of the payment processor answers.
+   *
+   * @var array
+   */
+  private $usage = [];
+
+  /**
+   * @var bool|null
+   */
+  private $isProcessed;
+
+  /**
+   * What the cancel hook was called with.
+   *
+   * @var array[]
+   */
+  private $cancelCalls = [];
+
+  public function hook_membershipextras_recurContributionMandateUsage($recurContribution, &$usage) {
+    $usage = $this->usage + $usage;
+  }
+
+  public function hook_membershipextras_preRecurContributionCancellation($recurContribution, $isPaymentPlan, &$isProcessed) {
+    $this->cancelCalls[] = $recurContribution;
+    if ($this->isProcessed !== NULL) {
+      $isProcessed = $this->isProcessed;
+    }
+  }
+
+  public function testWithoutAMandate() {
+    $mandate = $this->getMandate($this->createPlan($this->createContact(), [$this->createMembershipType()]));
+
+    $this->assertSame(Mandate::OUTCOME_NONE, $mandate->getOutcome());
+    $mandate->cancel();
+    $this->assertFalse($mandate->isStoppedByProvider());
+  }
+
+  public function testMandateThatNothingElseUsesIsCancelled() {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->usage = ['has_mandate' => TRUE, 'used_by' => [$oldPlanID, $newPlanID]];
+    $this->isProcessed = TRUE;
+
+    $mandate = $this->getMandate($newPlanID);
+    $mandate->cancel();
+
+    $this->assertSame(Mandate::OUTCOME_CANCELLED, $mandate->getOutcome(), 'An earlier period that is cancelled too does not count');
+    $this->assertFalse($this->cancelCalls[0]['is_mandate_shared']);
+    $this->assertSame([$oldPlanID], $this->cancelCalls[0]['also_cancelling']);
+  }
+
+  /**
+   * @dataProvider provideStatusesOfTheOtherUser
+   */
+  public function testSharedMandate(?string $status, bool $isShared) {
+    $contactID = $this->createContact();
+    $planID = $this->createPlan($contactID, [$this->createMembershipType()]);
+    $donationID = $this->createRecurringContribution($contactID);
+    $this->setPlanStatus($donationID, $status);
+    $this->usage = ['has_mandate' => TRUE, 'used_by' => [$planID, $donationID]];
+    $this->isProcessed = TRUE;
+
+    $mandate = $this->getMandate($planID);
+    $mandate->cancel();
+
+    $this->assertSame($isShared ? Mandate::OUTCOME_KEPT : Mandate::OUTCOME_CANCELLED, $mandate->getOutcome());
+    $this->assertSame($isShared ? [$donationID] : [], $mandate->getSharedWith());
+    $this->assertSame($isShared, $this->cancelCalls[0]['is_mandate_shared']);
+  }
+
+  public function provideStatusesOfTheOtherUser(): array {
+    return [
+      'In Progress' => ['In Progress', TRUE],
+      'Pending' => ['Pending', TRUE],
+      'no status' => [NULL, TRUE],
+      'Cancelled' => ['Cancelled', FALSE],
+      'Completed' => ['Completed', FALSE],
+      'Failed' => ['Failed', FALSE],
+    ];
+  }
+
+  public function testProviderIsNotContactedForAnOldPeriod() {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->usage = ['has_mandate' => TRUE, 'used_by' => [$oldPlanID, $newPlanID]];
+
+    $mandate = $this->getMandate($oldPlanID);
+    $mandate->cancel();
+
+    $this->assertSame(Mandate::OUTCOME_NOT_TOUCHED, $mandate->getOutcome());
+    $this->assertSame([], $this->cancelCalls);
+  }
+
+  public function testNoProcessorNeedsNoAnswer() {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET payment_processor_id = NULL WHERE id = {$planID}");
+
+    $this->getMandate($planID)->cancel();
+
+    $this->assertCount(1, $this->cancelCalls);
+  }
+
+  public function testPaymentProviderThatDoesNotAnswerIsAFailure() {
+    $planID = $this->createPlanWithPaymentProvider();
+
+    $this->expectException(CancellationException::class);
+    $this->getMandate($planID)->cancel();
+  }
+
+  public function testPaymentProviderThatRefusesIsAFailure() {
+    $planID = $this->createPlanWithPaymentProvider();
+    $this->isProcessed = FALSE;
+
+    $this->expectException(CancellationException::class);
+    $this->getMandate($planID)->cancel();
+  }
+
+  public function testKnowsWhenTheProviderStoppedCollecting() {
+    $planID = $this->createPlanWithPaymentProvider();
+    $this->usage = ['has_mandate' => TRUE, 'used_by' => [$planID]];
+    $this->isProcessed = TRUE;
+
+    $mandate = $this->getMandate($planID);
+    $this->assertFalse($mandate->isStoppedByProvider());
+    $mandate->cancel();
+    $this->assertTrue($mandate->isStoppedByProvider());
+  }
+
+  private function createPlanWithPaymentProvider(): int {
+    $processor = civicrm_api3('PaymentProcessor', 'create', [
+      'name' => 'Not Manual',
+      'payment_processor_type_id' => 'Dummy',
+      'class_name' => 'Payment_Dummy',
+      'financial_account_id' => $this->getFinancialAccountID('Deposit Bank Account'),
+      'is_recur' => 1,
+      'domain_id' => 1,
+    ]);
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET payment_processor_id = {$processor['id']} WHERE id = {$planID}");
+
+    return $planID;
+  }
+
+  private function getMandate(int $recurID): Mandate {
+    return new Mandate(Classifier::classify($recurID));
+  }
+
+}

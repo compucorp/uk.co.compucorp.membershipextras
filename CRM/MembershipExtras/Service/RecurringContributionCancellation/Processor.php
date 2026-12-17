@@ -1,0 +1,254 @@
+<?php
+
+use CRM_MembershipExtras_BAO_ContributionRecurLineItem as ContributionRecurLineItem;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Activity as Activity;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Answers as Answers;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationException as CancellationException;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification as Classification;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate as Mandate;
+
+/**
+ * Cancels a recurring contribution and what hangs on it.
+ *
+ * Either everything is done, or nothing changes in CiviCRM. The payment
+ * provider is asked first, because what it cancels can't be undone.
+ */
+class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
+
+  /**
+   * Memberships with one of these statuses have already ended for good.
+   */
+  public const ENDED_STATUSES = ['Cancelled', 'Deceased'];
+
+  private const CONTRIBUTION_CANCEL_REASON = 'Cancelled because related recurring contribution was cancelled.';
+
+  /**
+   * @var \CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification
+   */
+  private $classification;
+
+  /**
+   * @var \CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate
+   */
+  private $mandate;
+
+  /**
+   * @var \CRM_MembershipExtras_Service_RecurringContributionCancellation_Answers
+   */
+  private $answers;
+
+  public function __construct(Classification $classification, Mandate $mandate, Answers $answers) {
+    $this->classification = $classification;
+    $this->mandate = $mandate;
+    $this->answers = $answers;
+  }
+
+  /**
+   * @throws \CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationException
+   */
+  public function process(): void {
+    $transaction = new CRM_Core_Transaction(TRUE);
+    try {
+      $membershipsBefore = $this->getMemberships();
+      $this->checkEndDate($membershipsBefore);
+      $this->mandate->cancel();
+
+      if ($this->answers->isMemberLeaving()) {
+        $this->cancelMemberships();
+      }
+      $this->detachMemberships();
+      $pendingContributions = $this->getPendingContributions();
+      if ($this->arePendingContributionsCancelled()) {
+        $this->cancelContributions($pendingContributions);
+      }
+      $this->cancelRecurringContributions();
+
+      (new Activity($this->classification, $this->mandate, $this->answers))->create(
+        $membershipsBefore,
+        $this->getMemberships(),
+        $pendingContributions,
+        $this->arePendingContributionsCancelled()
+      );
+      if (!CRM_Core_Transaction::willCommit()) {
+        throw new CancellationException(ts('Something that runs when a record is saved has failed.'));
+      }
+    }
+    catch (\Throwable $e) {
+      $transaction->rollback();
+      throw new CancellationException($e->getMessage(), $this->mandate->isStoppedByProvider(), $e);
+    }
+    finally {
+      $transaction->commit();
+    }
+  }
+
+  /**
+   * Are the pending contributions cancelled too?
+   *
+   * Staff choose for a payment plan. For anything else they always are.
+   */
+  private function arePendingContributionsCancelled(): bool {
+    return !$this->classification->isPaymentPlan() || $this->answers->areInstalmentsCancelled();
+  }
+
+  /**
+   * Reads the memberships as they are now.
+   *
+   * @return array[]
+   *   Keyed by membership ID.
+   */
+  private function getMemberships(): array {
+    if (!$this->classification->hasMemberships()) {
+      return [];
+    }
+
+    return (array) \Civi\Api4\Membership::get(FALSE)
+      ->addSelect('id', 'contact_id', 'contact_id.display_name', 'membership_type_id:label', 'status_id:name', 'start_date', 'end_date', 'contribution_recur_id')
+      ->addWhere('id', 'IN', $this->classification->getMembershipIDs())
+      ->addWhere('is_test', 'IN', [TRUE, FALSE])
+      ->execute()
+      ->indexBy('id');
+  }
+
+  /**
+   * Checks the new end date before anything is cancelled.
+   *
+   * The form checks it too, but the memberships can have changed since.
+   */
+  private function checkEndDate(array $memberships): void {
+    $newEndDate = $this->answers->getNewEndDate();
+    if ($newEndDate === NULL) {
+      return;
+    }
+
+    foreach ($memberships as $membership) {
+      if (!$this->hasEnded($membership) && !empty($membership['start_date']) && $newEndDate < $membership['start_date']) {
+        throw new CancellationException(ts('The end date cannot be before the start date of %1 (%2).', [
+          1 => $membership['membership_type_id:label'],
+          2 => CRM_Utils_Date::customFormat($membership['start_date']),
+        ]));
+      }
+    }
+  }
+
+  private function hasEnded(array $membership): bool {
+    return in_array($membership['status_id:name'], self::ENDED_STATUSES, TRUE);
+  }
+
+  /**
+   * Sets the memberships to Cancelled, for good.
+   *
+   * Core passes the status and dates of a membership on to the ones inherited
+   * from it. Each one is read again here, so an inherited one is only saved
+   * when that didn't happen.
+   */
+  private function cancelMemberships(): void {
+    $newEndDate = $this->answers->getNewEndDate();
+    foreach ($this->classification->getMembershipIDs() as $membershipID) {
+      $membership = $this->getMemberships()[$membershipID] ?? NULL;
+      if ($membership === NULL || $this->hasEnded($membership)) {
+        continue;
+      }
+
+      $params = [
+        'id' => $membershipID,
+        'status_id' => 'Cancelled',
+        'is_override' => 1,
+        'status_override_end_date' => '',
+      ];
+      // Never later than it already is. Without an end date it would go on for
+      // ever, so it gets the new one.
+      if ($newEndDate !== NULL && (empty($membership['end_date']) || $membership['end_date'] > $newEndDate)) {
+        $params['end_date'] = $newEndDate;
+      }
+      civicrm_api3('Membership', 'create', $params);
+    }
+  }
+
+  /**
+   * Takes the memberships off the recurring contribution.
+   *
+   * CiviCRM shows "Auto-renew error" on a membership that points at a cancelled
+   * one. Saved with SQL, as core does for this field, because saving the
+   * membership would work its status out again from its dates.
+   */
+  private function detachMemberships(): void {
+    if ($this->classification->hasMemberships()) {
+      CRM_Core_DAO::executeQuery(
+        'UPDATE civicrm_membership SET contribution_recur_id = NULL WHERE id IN (%1)',
+        [1 => [implode(',', $this->classification->getMembershipIDs()), 'CommaSeparatedIntegers']]
+      );
+    }
+  }
+
+  private function getPendingContributions(): array {
+    return (array) \Civi\Api4\Contribution::get(FALSE)
+      ->addSelect('id', 'total_amount', 'currency')
+      ->addWhere('contribution_recur_id', 'IN', $this->classification->getRecurIDsToCancel())
+      ->addWhere('contribution_status_id:name', '=', 'Pending')
+      ->addWhere('is_test', 'IN', [TRUE, FALSE])
+      ->addOrderBy('id')
+      ->execute();
+  }
+
+  private function cancelContributions(array $contributions): void {
+    foreach ($contributions as $contribution) {
+      civicrm_api3('Contribution', 'create', [
+        'id' => $contribution['id'],
+        'contribution_status_id' => 'Cancelled',
+        'cancel_date' => CRM_Utils_Time::date('Y-m-d H:i:s'),
+        'cancel_reason' => self::CONTRIBUTION_CANCEL_REASON,
+      ]);
+    }
+  }
+
+  /**
+   * Cancels the recurring contribution, and the earlier periods still open.
+   *
+   * CiviCRM adds its own "Cancel Recurring Contribution" activity here.
+   */
+  private function cancelRecurringContributions(): void {
+    foreach ($this->classification->getEarlierOpenPlanIDs() as $planID) {
+      $this->cancelRecurringContribution($planID, NULL);
+    }
+
+    $reason = $this->classification->hasMemberships() ? $this->answers->getReasonLabel() : NULL;
+    $this->cancelRecurringContribution($this->classification->getRecurID(), $reason);
+  }
+
+  private function cancelRecurringContribution(int $recurID, ?string $reason): void {
+    civicrm_api3('ContributionRecur', 'cancel', array_filter(['id' => $recurID, 'cancel_reason' => $reason]));
+    \Civi\Api4\ContributionRecur::update(FALSE)
+      ->addValue('auto_renew', FALSE)
+      ->addWhere('id', '=', $recurID)
+      ->execute();
+
+    $this->stopRenewingLines($recurID);
+  }
+
+  /**
+   * Keeps the lines of a plan, but stops them from renewing.
+   *
+   * The lines of the latest period also get the end date of their membership.
+   */
+  private function stopRenewingLines(int $recurID): void {
+    $lines = CRM_Core_DAO::executeQuery(
+      "SELECT sl.id, sl.end_date, sl.is_removed, m.end_date AS membership_end_date
+         FROM membershipextras_subscription_line sl
+    LEFT JOIN civicrm_line_item li ON li.id = sl.line_item_id AND li.entity_table = 'civicrm_membership'
+    LEFT JOIN civicrm_membership m ON m.id = li.entity_id
+        WHERE sl.contribution_recur_id = %1",
+      [1 => [$recurID, 'Integer']]
+    )->fetchAll();
+
+    $isLatestPeriod = $recurID === $this->classification->getRecurID() && !$this->classification->isOldPeriod();
+    foreach ($lines as $line) {
+      $params = ['id' => $line['id'], 'auto_renew' => 0];
+      if ($isLatestPeriod && !$line['is_removed'] && empty($line['end_date']) && !empty($line['membership_end_date'])) {
+        $params['end_date'] = CRM_Utils_Date::isoToMysql($line['membership_end_date']);
+      }
+      ContributionRecurLineItem::create($params);
+    }
+  }
+
+}
