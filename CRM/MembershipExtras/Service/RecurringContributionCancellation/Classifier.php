@@ -1,0 +1,127 @@
+<?php
+
+use CRM_MembershipExtras_Helper_LatestPaymentPlan as LatestPaymentPlan;
+use CRM_MembershipExtras_Helper_RecurringContributionHelper as RecurringContributionHelper;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification as Classification;
+
+/**
+ * Works out what kind of recurring contribution is being cancelled.
+ *
+ * The cancel form only offers what applies to that kind, and the cancellation
+ * only touches the records that are found here.
+ */
+class CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier {
+
+  public static function classify(int $recurID): Classification {
+    $isLatest = LatestPaymentPlan::isLatest($recurID);
+    if ($isLatest === NULL) {
+      return self::classifyWithoutPlan($recurID);
+    }
+
+    $membershipIDs = self::getMembershipIDsOnPlan($recurID);
+    $relatedPlans = self::getOtherPlansOfMemberships($recurID, $membershipIDs);
+
+    // The flag alone isn't enough. It can be off on a plan that nothing has
+    // replaced, for example on imported data or when the newer plan was
+    // deleted. Such a plan is the only one the memberships have.
+    $newerPlanIDs = array_filter(array_keys($relatedPlans), fn($planID) => $planID > $recurID);
+    if (!$isLatest && !empty($newerPlanIDs)) {
+      return new Classification($recurID, Classification::PLAN_OLD, [], [], max($newerPlanIDs));
+    }
+
+    $earlierPlanIDs = array_filter(array_keys($relatedPlans), fn($planID) => $planID < $recurID && !$relatedPlans[$planID]);
+
+    return new Classification(
+      $recurID,
+      Classification::PLAN_LATEST,
+      self::addInheritedMemberships($membershipIDs),
+      RecurringContributionHelper::filterActive($earlierPlanIDs)
+    );
+  }
+
+  private static function classifyWithoutPlan(int $recurID): Classification {
+    $membershipIDs = self::getIDs(
+      'SELECT id FROM civicrm_membership WHERE contribution_recur_id = %1',
+      [1 => [$recurID, 'Integer']]
+    );
+    if (empty($membershipIDs)) {
+      return new Classification($recurID, Classification::OTHER);
+    }
+
+    return new Classification($recurID, Classification::WITH_MEMBERSHIP, self::addInheritedMemberships($membershipIDs));
+  }
+
+  /**
+   * Gets the memberships on the lines of a plan.
+   *
+   * A line that was removed no longer counts, and neither does a membership
+   * that was deleted.
+   *
+   * @return int[]
+   */
+  private static function getMembershipIDsOnPlan(int $recurID): array {
+    return self::getIDs(
+      "SELECT m.id
+         FROM membershipextras_subscription_line sl
+         JOIN civicrm_line_item li ON li.id = sl.line_item_id AND li.entity_table = 'civicrm_membership'
+         JOIN civicrm_membership m ON m.id = li.entity_id
+        WHERE sl.contribution_recur_id = %1 AND sl.is_removed = 0",
+      [1 => [$recurID, 'Integer']]
+    );
+  }
+
+  /**
+   * Gets the other payment plans with a line for one of the memberships.
+   *
+   * @return bool[]
+   *   Whether the plan is marked as the latest one, keyed by its ID.
+   */
+  private static function getOtherPlansOfMemberships(int $recurID, array $membershipIDs): array {
+    if (empty($membershipIDs)) {
+      return [];
+    }
+
+    $recurIDs = self::getIDs(
+      "SELECT sl.contribution_recur_id AS id
+         FROM membershipextras_subscription_line sl
+         JOIN civicrm_line_item li ON li.id = sl.line_item_id AND li.entity_table = 'civicrm_membership'
+        WHERE li.entity_id IN (%1) AND sl.is_removed = 0 AND sl.contribution_recur_id <> %2",
+      [
+        1 => [implode(',', $membershipIDs), 'CommaSeparatedIntegers'],
+        2 => [$recurID, 'Integer'],
+      ]
+    );
+
+    return LatestPaymentPlan::getFlags($recurIDs);
+  }
+
+  /**
+   * Adds the memberships that other contacts inherit from these.
+   *
+   * @return int[]
+   */
+  private static function addInheritedMemberships(array $membershipIDs): array {
+    if (empty($membershipIDs)) {
+      return [];
+    }
+
+    $inheritedIDs = self::getIDs(
+      'SELECT id FROM civicrm_membership WHERE owner_membership_id IN (%1)',
+      [1 => [implode(',', $membershipIDs), 'CommaSeparatedIntegers']]
+    );
+
+    return array_values(array_unique(array_merge($membershipIDs, $inheritedIDs)));
+  }
+
+  /**
+   * @return int[]
+   */
+  private static function getIDs(string $query, array $params): array {
+    $ids = array_column(CRM_Core_DAO::executeQuery($query, $params)->fetchAll(), 'id');
+    $ids = array_unique(array_map('intval', $ids));
+    sort($ids);
+
+    return $ids;
+  }
+
+}
