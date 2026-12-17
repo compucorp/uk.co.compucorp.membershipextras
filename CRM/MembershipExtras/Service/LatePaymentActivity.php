@@ -40,6 +40,8 @@ class CRM_MembershipExtras_Service_LatePaymentActivity {
         throw $e;
       }
       finally {
+        // Closes the savepoint. After rollback(), which only marks it, this is
+        // what undoes the changes. CRM_Core_Transaction::run() does the same.
         $transaction->commit();
       }
     }

@@ -15,6 +15,17 @@ use CRM_MembershipExtras_Service_MembershipTermFlag as MembershipTermFlag;
 class CRM_MembershipExtras_Hook_Config_LatePaymentTest extends CRM_MembershipExtras_Hook_Config_CancelledMembershipTestHelper {
 
   /**
+   * OrderCompletion switches this core service off, by its name, so that a late
+   * payment changes nothing. Look there if this fails after a CiviCRM upgrade.
+   */
+  public function testCoreStillHasTheServiceThatRenewsMemberships(): void {
+    $name = 'civi_membership_order_complete';
+
+    $this->assertTrue(Civi::container()->has($name), "CiviCRM has no service called $name any more");
+    $this->assertTrue(method_exists(Civi::service($name), 'setActive'), "$name can't be switched off any more");
+  }
+
+  /**
    * The case of LCCSPRT-141.
    *
    * @dataProvider getPaymentRoutes
