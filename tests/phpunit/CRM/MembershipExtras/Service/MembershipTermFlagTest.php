@@ -74,7 +74,8 @@ class CRM_MembershipExtras_Service_MembershipTermFlagTest extends CRM_Membership
   public function testNoFlagWhenWebformIsSentAgainAfterDeclinedCard(): void {
     [$firstPlan, $membership] = $this->createPlanThatGaveTerm();
     CRM_Core_DAO::executeQuery('DELETE FROM civicrm_value_payment_plan_extra_attributes WHERE entity_id = %1', [1 => [$firstPlan['id'], 'Integer']]);
-    $secondPlan = $this->createPaymentPlan('today', [$membership['membership_type_id']]);
+    $secondPlan = $this->createPaymentPlan('today', [$membership['membership_type_id']], ['contactId' => $membership['contact_id']]);
+    $this->assertEquals([$membership['id']], $secondPlan['membership_ids']);
 
     $this->assertFalse(MembershipTermFlag::createForPaymentPlan($secondPlan['id'], $membership['id'], MembershipTermFlag::SOURCE_WEBFORM));
     $this->pay($secondPlan['contribution_ids'][0]);
@@ -94,6 +95,9 @@ class CRM_MembershipExtras_Service_MembershipTermFlagTest extends CRM_Membership
     elseif ($change === 'flagged') {
       MembershipTermFlag::createForPaymentPlan($id, $membership['id'], MembershipTermFlag::SOURCE_RENEW_FORM);
     }
+    elseif ($change === 'instalment flagged') {
+      MembershipTermFlag::createForContribution($firstPlan['contribution_ids'][0], $membership['id'], MembershipTermFlag::SOURCE_CONTRIBUTION_PAGE);
+    }
     else {
       CRM_Core_DAO::executeQuery([
         'cancelled' => "UPDATE civicrm_contribution_recur SET contribution_status_id = {$statusID('Cancelled')} WHERE id = $id",
@@ -111,6 +115,7 @@ class CRM_MembershipExtras_Service_MembershipTermFlagTest extends CRM_Membership
     return [
       'an instalment of the first plan is paid' => ['paid'],
       'the first plan is also waiting with a flag' => ['flagged'],
+      'the first instalment of the first plan is waiting with a flag' => ['instalment flagged'],
       'the first plan is cancelled' => ['cancelled'],
       'the renewal job made the first plan' => ['renewal job'],
       'most of the term is over' => ['months ago'],
