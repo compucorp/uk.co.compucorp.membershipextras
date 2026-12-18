@@ -67,6 +67,21 @@ class CRM_MembershipExtras_Service_MembershipTermFlagTest extends CRM_Membership
   }
 
   /**
+   * A card declined on the webform stops it before it adds the plan's payment
+   * plan attributes. Paying with another card straight after is still the same
+   * term, not a renewal.
+   */
+  public function testNoFlagWhenWebformIsSentAgainAfterDeclinedCard(): void {
+    [$firstPlan, $membership] = $this->createPlanThatGaveTerm();
+    CRM_Core_DAO::executeQuery('DELETE FROM civicrm_value_payment_plan_extra_attributes WHERE entity_id = %1', [1 => [$firstPlan['id'], 'Integer']]);
+    $secondPlan = $this->createPaymentPlan('today', [$membership['membership_type_id']]);
+
+    $this->assertFalse(MembershipTermFlag::createForPaymentPlan($secondPlan['id'], $membership['id'], MembershipTermFlag::SOURCE_WEBFORM));
+    $this->pay($secondPlan['contribution_ids'][0]);
+    $this->assertDatesNotMoved($membership);
+  }
+
+  /**
    * @dataProvider getPlansThatDoNotBlockRenewal
    */
   public function testFlagWhenWebformRenewalIsForNewTerm(string $change): void {

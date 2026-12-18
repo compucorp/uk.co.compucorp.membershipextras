@@ -130,6 +130,10 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
    * still ahead, and most of it still is. Plans of the renewal job don't count:
    * a member whose plan was renewed can still choose to renew on a webform.
    *
+   * The plan is found from its instalments alone. It may have no payment plan
+   * attributes: a webform only adds them once it finishes, so a card declined on
+   * the webform leaves a plan without them.
+   *
    * @param int $membershipID
    * @param int $newPaymentPlanID
    *   The plan of the webform that was just sent, or 0.
@@ -142,7 +146,6 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
          FROM civicrm_line_item li
          JOIN civicrm_contribution c ON c.id = li.contribution_id
          JOIN civicrm_contribution_recur cr ON cr.id = c.contribution_recur_id
-         JOIN civicrm_value_payment_plan_extra_attributes pa ON pa.entity_id = cr.id
          JOIN civicrm_membership m ON m.id = li.entity_id
          JOIN civicrm_membership_type mt ON mt.id = m.membership_type_id
     LEFT JOIN " . self::TABLE . " f ON f.entity_table = %3 AND f.entity_id = cr.id AND f.membership_id = m.id
