@@ -67,6 +67,22 @@ class CRM_MembershipExtras_Service_MembershipTermFlagTest extends CRM_Membership
   }
 
   /**
+   * A card declined on the webform stops it before it adds the plan's payment
+   * plan attributes. Paying with another card straight after is still the same
+   * term, not a renewal.
+   */
+  public function testNoFlagWhenWebformIsSentAgainAfterDeclinedCard(): void {
+    [$firstPlan, $membership] = $this->createPlanThatGaveTerm();
+    CRM_Core_DAO::executeQuery('DELETE FROM civicrm_value_payment_plan_extra_attributes WHERE entity_id = %1', [1 => [$firstPlan['id'], 'Integer']]);
+    $secondPlan = $this->createPaymentPlan('today', [$membership['membership_type_id']], ['contactId' => $membership['contact_id']]);
+    $this->assertEquals([$membership['id']], $secondPlan['membership_ids']);
+
+    $this->assertFalse(MembershipTermFlag::createForPaymentPlan($secondPlan['id'], $membership['id'], MembershipTermFlag::SOURCE_WEBFORM));
+    $this->pay($secondPlan['contribution_ids'][0]);
+    $this->assertDatesNotMoved($membership);
+  }
+
+  /**
    * @dataProvider getPlansThatDoNotBlockRenewal
    */
   public function testFlagWhenWebformRenewalIsForNewTerm(string $change): void {
@@ -78,6 +94,9 @@ class CRM_MembershipExtras_Service_MembershipTermFlagTest extends CRM_Membership
     }
     elseif ($change === 'flagged') {
       MembershipTermFlag::createForPaymentPlan($id, $membership['id'], MembershipTermFlag::SOURCE_RENEW_FORM);
+    }
+    elseif ($change === 'instalment flagged') {
+      MembershipTermFlag::createForContribution($firstPlan['contribution_ids'][0], $membership['id'], MembershipTermFlag::SOURCE_CONTRIBUTION_PAGE);
     }
     else {
       CRM_Core_DAO::executeQuery([
@@ -96,6 +115,7 @@ class CRM_MembershipExtras_Service_MembershipTermFlagTest extends CRM_Membership
     return [
       'an instalment of the first plan is paid' => ['paid'],
       'the first plan is also waiting with a flag' => ['flagged'],
+      'the first instalment of the first plan is waiting with a flag' => ['instalment flagged'],
       'the first plan is cancelled' => ['cancelled'],
       'the renewal job made the first plan' => ['renewal job'],
       'most of the term is over' => ['months ago'],

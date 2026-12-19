@@ -130,6 +130,12 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
    * still ahead, and most of it still is. Plans of the renewal job don't count:
    * a member whose plan was renewed can still choose to renew on a webform.
    *
+   * The plan is found from its instalments alone. It may have no payment plan
+   * attributes: a webform only adds them once it finishes, so a card declined on
+   * the webform leaves a plan without them. A plan with a flag, on the plan or
+   * on one of its instalments, is a renewal still waiting for its term, so it
+   * doesn't count either.
+   *
    * @param int $membershipID
    * @param int $newPaymentPlanID
    *   The plan of the webform that was just sent, or 0.
@@ -142,10 +148,10 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
          FROM civicrm_line_item li
          JOIN civicrm_contribution c ON c.id = li.contribution_id
          JOIN civicrm_contribution_recur cr ON cr.id = c.contribution_recur_id
-         JOIN civicrm_value_payment_plan_extra_attributes pa ON pa.entity_id = cr.id
          JOIN civicrm_membership m ON m.id = li.entity_id
          JOIN civicrm_membership_type mt ON mt.id = m.membership_type_id
     LEFT JOIN " . self::TABLE . " f ON f.entity_table = %3 AND f.entity_id = cr.id AND f.membership_id = m.id
+    LEFT JOIN " . self::TABLE . " cf ON cf.entity_table = %7 AND cf.entity_id = c.id AND cf.membership_id = m.id
         WHERE li.entity_table = 'civicrm_membership'
           AND li.entity_id = %1
           AND cr.id <> %2
@@ -155,6 +161,7 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
           AND DATEDIFF(%6, cr.create_date) < DATEDIFF(m.end_date, %6)
      GROUP BY cr.id
        HAVING SUM(c.contribution_status_id = %5) = 0
+          AND COUNT(cf.id) = 0
           AND SUM(COALESCE(c.source, '') LIKE 'Offline Autorenewal%' OR COALESCE(c.source, '') LIKE 'Payment Scheme Autorenewal%') = 0
      ORDER BY cr.id DESC
         LIMIT 1",
@@ -165,6 +172,7 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
         4 => [CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', 'Cancelled'), 'Integer'],
         5 => [CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', 'Completed'), 'Integer'],
         6 => [CRM_Utils_Time::date('Y-m-d'), 'String'],
+        7 => [self::CONTRIBUTION_TABLE, 'String'],
       ]
     );
 
