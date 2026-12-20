@@ -275,7 +275,9 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
    *
    * A member who renews with a new payment plan on a webform keeps the old end
    * date until the first payment, so the plan looks due for renewal. Renewing
-   * it here would give one free term, and the payment would add another.
+   * it here would give one free term, and the payment would add another. The
+   * same goes for a member on a plan who renews without one and hasn't paid
+   * the invoice yet.
    *
    * @param array $paymentPlans
    *   As returned by getRecurringContributions().

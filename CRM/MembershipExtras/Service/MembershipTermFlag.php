@@ -275,6 +275,13 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
   /**
    * Picks the payment plans that still wait for the payment of a term.
    *
+   * The flag can be on the plan, when the member renewed with a new plan, or on
+   * an invoice, when they renewed without one: a pay later webform, or the back
+   * office Renew form with a Pending payment. Either way the end date only moves
+   * when that payment is made, so renewing the plan as well would give two
+   * terms for one. An invoice only counts while it can still be paid, so a
+   * cancelled or failed one doesn't hold up the plan for ever.
+   *
    * Only memberships that would renew with the plan count. Otherwise a plan for
    * two memberships would never renew again if one of them was cancelled before
    * the first payment.
@@ -288,32 +295,55 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
       return [];
     }
 
-    $plans = CRM_Core_DAO::executeQuery(
-      'SELECT DISTINCT f.entity_id
-         FROM ' . self::TABLE . ' f
+    $renewingMembershipsOfPlans = '
          JOIN civicrm_membership m ON m.id = f.membership_id
          JOIN civicrm_line_item li ON li.entity_id = m.id AND li.entity_table = %1
-         JOIN membershipextras_subscription_line sl ON sl.line_item_id = li.id AND sl.contribution_recur_id = f.entity_id
-        WHERE f.entity_table = %2
-          AND f.entity_id IN (%3)
+         JOIN membershipextras_subscription_line sl ON sl.line_item_id = li.id
+        WHERE sl.contribution_recur_id IN (%3)
           AND f.applied_date IS NULL
           AND sl.is_removed = 0
           AND sl.auto_renew = 1
-          AND m.status_id NOT IN (%4)',
+          AND m.status_id NOT IN (%4)';
+
+    $plans = CRM_Core_DAO::executeQuery(
+      'SELECT sl.contribution_recur_id
+         FROM ' . self::TABLE . ' f' . $renewingMembershipsOfPlans . '
+          AND f.entity_table = %2
+          AND f.entity_id = sl.contribution_recur_id
+       UNION
+       SELECT sl.contribution_recur_id
+         FROM ' . self::TABLE . ' f
+         JOIN civicrm_contribution c ON c.id = f.entity_id' . $renewingMembershipsOfPlans . '
+          AND f.entity_table = %5
+          AND c.contribution_status_id IN (%6)',
       [
         1 => ['civicrm_membership', 'String'],
         2 => [self::PAYMENT_PLAN_TABLE, 'String'],
         3 => [implode(',', array_map('intval', $recurringContributionIDs)), 'CommaSeparatedIntegers'],
         4 => [implode(',', CRM_MembershipExtras_Service_CancelledMembershipStatus::getIDs()), 'CommaSeparatedIntegers'],
+        5 => [self::CONTRIBUTION_TABLE, 'String'],
+        6 => [implode(',', self::getUnpaidContributionStatusIDs()), 'CommaSeparatedIntegers'],
       ]
     );
 
     $planIDs = [];
     while ($plans->fetch()) {
-      $planIDs[] = (int) $plans->entity_id;
+      $planIDs[] = (int) $plans->contribution_recur_id;
     }
 
     return $planIDs;
+  }
+
+  /**
+   * Gets the statuses of a contribution that can still be paid.
+   *
+   * @return int[]
+   */
+  private static function getUnpaidContributionStatusIDs(): array {
+    return array_map(
+      fn($name) => (int) CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $name),
+      ['Pending', 'Partially paid']
+    );
   }
 
   /**

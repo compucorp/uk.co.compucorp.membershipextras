@@ -131,6 +131,66 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlanWaitingForPaymentTe
     ];
   }
 
+  public function getInvoiceFlagSources(): array {
+    return [
+      'pay later webform' => [MembershipTermFlag::SOURCE_WEBFORM],
+      'back office Renew form' => [MembershipTermFlag::SOURCE_RENEW_FORM],
+    ];
+  }
+
+  /**
+   * A member on a plan renews without one and gets an invoice. Until it is
+   * paid, the plan waits, so the payment doesn't add a second term.
+   *
+   * @dataProvider getInvoiceFlagSources
+   */
+  public function testPlanOfMemberWithUnpaidRenewalInvoiceIsNotRenewed(string $source): void {
+    $plan = $this->createDuePlan('Monthly', MultipleInstalmentRenewalJob::class, [$this->createMembershipType()['id']]);
+    $before = $this->getMembership($plan['membership_ids'][0]);
+    MembershipTermFlag::createForContribution($this->createRenewalInvoice($before['contact_id'], 'Pending'), $before['id'], $source);
+    $recordsBefore = $this->countPlansAndContributions($before['contact_id']);
+
+    $log = $this->getCiviLogOf(fn() => (new MultipleInstalmentRenewalJob())->run());
+
+    $this->assertMatchesRegularExpression("/Skipped the renewal of these payment plans.*: (\d+, )*{$plan['id']}\b/", $log);
+    $this->assertDatesNotMoved($before);
+    $this->assertEquals($recordsBefore, $this->countPlansAndContributions($before['contact_id']), 'No new plan or contribution');
+  }
+
+  /**
+   * An invoice that can't be paid any more doesn't stop the plan for ever.
+   *
+   * @dataProvider getClosedInvoiceStatuses
+   */
+  public function testPlanOfMemberWithClosedRenewalInvoiceIsRenewed(string $status): void {
+    $plan = $this->createDuePlan('Monthly', MultipleInstalmentRenewalJob::class, [$this->createMembershipType()['id']]);
+    $before = $this->getMembership($plan['membership_ids'][0]);
+    $invoiceID = $this->createRenewalInvoice($before['contact_id'], 'Pending');
+    MembershipTermFlag::createForContribution($invoiceID, $before['id'], MembershipTermFlag::SOURCE_WEBFORM);
+    civicrm_api3('Contribution', 'create', ['id' => $invoiceID, 'contribution_status_id' => $status]);
+
+    (new MultipleInstalmentRenewalJob())->run();
+
+    $this->assertOneTermAdded($before);
+  }
+
+  public function getClosedInvoiceStatuses(): array {
+    return [
+      'cancelled' => ['Cancelled'],
+      'failed' => ['Failed'],
+    ];
+  }
+
+  private function createRenewalInvoice(int $contactID, string $status): int {
+    return (int) civicrm_api3('Contribution', 'create', [
+      'contact_id' => $contactID,
+      'financial_type_id' => 'Member Dues',
+      'total_amount' => 120,
+      'contribution_status_id' => $status,
+      'is_pay_later' => 1,
+    ])['id'];
+  }
+
   /**
    * One plan that waits must not hold up the others.
    */
