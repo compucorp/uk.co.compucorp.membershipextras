@@ -338,10 +338,20 @@ class CRM_MembershipExtras_Service_MembershipTermFlag {
    * Gets the statuses of a contribution that can still be paid.
    *
    * @return int[]
+   *
+   * @throws \CRM_Core_Exception
+   *   When one of these core statuses is missing.
    */
   private static function getUnpaidContributionStatusIDs(): array {
     return array_map(
-      fn($name) => (int) CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $name),
+      function ($name) {
+        $id = CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $name);
+        if ($id === FALSE || $id === NULL) {
+          throw new CRM_Core_Exception("The contribution status '{$name}' is missing.");
+        }
+
+        return (int) $id;
+      },
       ['Pending', 'Partially paid']
     );
   }
