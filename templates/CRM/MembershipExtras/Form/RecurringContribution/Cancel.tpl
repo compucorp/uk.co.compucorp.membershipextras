@@ -69,7 +69,7 @@
         </div>
       {/foreach}
       {if $instalmentsQuestion.leave_note}
-        <div class="messages status no-popup membershipextras-cancel-leave-note">
+        <div class="messages warning no-popup membershipextras-cancel-leave-note">
           <i class="crm-i fa-exclamation-triangle" aria-hidden="true"></i>
           {$instalmentsQuestion.leave_note|escape}
         </div>
