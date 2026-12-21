@@ -1,6 +1,6 @@
 <div class="crm-block crm-form-block crm-payment-plan-cancel-form-block membershipextras-cancel" data-settings="{$settings|escape}">
   {foreach from=$messages item=message}
-    <div class="{if $message.type eq 'warning'}messages status no-popup{else}help{/if}">
+    <div class="{if $message.type eq 'warning'}messages warning no-popup{else}help{/if}">
       <i class="crm-i {if $message.type eq 'warning'}fa-exclamation-triangle{else}fa-info-circle{/if}" aria-hidden="true"></i>
       {if $message.lead}<strong>{$message.lead|escape}</strong>{/if}
       {$message.text|escape}
