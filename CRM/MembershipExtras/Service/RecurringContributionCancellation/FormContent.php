@@ -166,6 +166,84 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     ];
   }
 
+  /**
+   * Gets the end date question, asked when the member is leaving.
+   *
+   * @return array|null
+   *   With the label, the answers, the help text under each answer, the hints
+   *   for a chosen date, and today's date.
+   */
+  public function getEndDateQuestion(): ?array {
+    if (empty($this->memberships)) {
+      return NULL;
+    }
+
+    $today = CRM_Utils_Time::date('Y-m-d');
+    $todayLabel = ts('Today (%1)', [1 => self::formatDate($today)]);
+    if (count($this->memberships) === 1) {
+      return [
+        'label' => ts('When should the membership end?'),
+        'options' => [
+          Answers::END_DATE_KEEP => ts('Keep the current end date'),
+          Answers::END_DATE_TODAY => $todayLabel,
+          Answers::END_DATE_OTHER => ts('On another date'),
+        ],
+        'help' => [
+          Answers::END_DATE_KEEP => ts('The membership keeps the end date shown above.'),
+          Answers::END_DATE_TODAY => ts('Sets the end date of the membership to today.'),
+          Answers::END_DATE_OTHER => ts('Sets the end date of the membership to this date.'),
+        ],
+        'hints' => [
+          'empty' => ts('Choose a date.'),
+          'unchanged' => ts('No membership ends after this date, so no end date will change.'),
+          'future' => ts('This date is in the future. The membership is still set to Cancelled today.'),
+        ],
+        'today' => $today,
+        'today_display' => self::formatDate($today),
+      ];
+    }
+
+    return [
+      'label' => ts('When should the memberships end?'),
+      'options' => [
+        Answers::END_DATE_KEEP => ts('Keep the current end dates'),
+        Answers::END_DATE_TODAY => $todayLabel,
+        Answers::END_DATE_OTHER => ts('On another date'),
+      ],
+      'help' => [
+        Answers::END_DATE_KEEP => ts('Each membership keeps the end date shown above.'),
+        Answers::END_DATE_TODAY => ts('Sets the end date of each membership to today.'),
+        Answers::END_DATE_OTHER => ts('Sets the end date of each membership to this date.'),
+      ],
+      'hints' => [
+        'empty' => ts('Choose a date.'),
+        'unchanged' => ts('No membership ends after this date, so no end date will change.'),
+        'future' => ts('This date is in the future. The memberships are still set to Cancelled today.'),
+      ],
+      'today' => $today,
+      'today_display' => self::formatDate($today),
+    ];
+  }
+
+  /**
+   * Checks a new end date against the memberships that it would change.
+   *
+   * @param string $date
+   *   As Y-m-d.
+   *
+   * @return string|null
+   *   Why the date can't be used, or NULL when it can.
+   */
+  public function checkEndDate(string $date): ?string {
+    foreach ($this->memberships as $membership) {
+      if (!$membership['is_ended'] && $membership['start_date'] !== '' && $date < $membership['start_date']) {
+        return $membership['too_early_hint'];
+      }
+    }
+
+    return NULL;
+  }
+
   private function describeOldPeriod(): string {
     $params = [1 => $this->classification->getCurrentPlanID()];
     if ($this->mandate->getOutcome() === Mandate::OUTCOME_NONE) {
@@ -349,6 +427,13 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
         'start_date_display' => self::formatDate($membership['start_date']),
         'end_date_display' => self::formatDate($membership['end_date']),
       ];
+    }
+
+    foreach ($rows as &$row) {
+      $row['too_early_hint'] = ts('The end date cannot be before the start date of %1 (%2).', [
+        1 => $row['type'],
+        2 => $row['start_date_display'],
+      ]);
     }
 
     return $rows;

@@ -276,6 +276,58 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertNull($this->getContent($this->createRecurringContribution($this->createContact()))->getReasonQuestion());
   }
 
+  public function testEndDateQuestionForSeveralMemberships(): void {
+    CRM_Utils_Time::setTime('2026-12-21 10:00:00');
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType('Associate Member'), $this->createMembershipType()]);
+
+    $question = $this->getContent($planID)->getEndDateQuestion();
+    CRM_Utils_Time::resetTime();
+
+    $this->assertSame('When should the memberships end?', $question['label']);
+    $this->assertSame([
+      'keep' => 'Keep the current end dates',
+      'today' => 'Today (' . FormContent::formatDate('2026-12-21') . ')',
+      'date' => 'On another date',
+    ], $question['options']);
+    $this->assertSame('Each membership keeps the end date shown above.', $question['help']['keep']);
+    $this->assertSame('This date is in the future. The memberships are still set to Cancelled today.', $question['hints']['future']);
+    $this->assertSame('2026-12-21', $question['today']);
+  }
+
+  public function testEndDateQuestionForOneMembership(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $question = $this->getContent($planID)->getEndDateQuestion();
+
+    $this->assertSame('When should the membership end?', $question['label']);
+    $this->assertSame('Keep the current end date', $question['options']['keep']);
+    $this->assertSame('Sets the end date of the membership to today.', $question['help']['today']);
+    $this->assertSame('This date is in the future. The membership is still set to Cancelled today.', $question['hints']['future']);
+  }
+
+  public function testNoEndDateQuestionForADonation(): void {
+    $this->assertNull($this->getContent($this->createRecurringContribution($this->createContact()))->getEndDateQuestion());
+  }
+
+  public function testEndDateBeforeAStartDateIsRefused(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET start_date = '2026-06-01' WHERE id = {$membershipID}");
+    $content = $this->getContent($planID);
+
+    $this->assertSame('The end date cannot be before the start date of Gold Member (' . FormContent::formatDate('2026-06-01') . ').', $content->checkEndDate('2026-05-31'));
+    $this->assertNull($content->checkEndDate('2026-06-01'));
+  }
+
+  public function testEndedMembershipDoesNotLimitTheEndDate(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    $cancelledID = (int) CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET start_date = '2026-06-01', status_id = {$cancelledID} WHERE id = {$membershipID}");
+
+    $this->assertNull($this->getContent($planID)->checkEndDate('2026-05-31'));
+  }
+
   private function useMandate(string $provider, array $usedBy): void {
     $this->usage = ['provider' => $provider, 'has_mandate' => TRUE, 'used_by' => $usedBy];
   }

@@ -1,4 +1,4 @@
-<div class="crm-block crm-form-block crm-payment-plan-cancel-form-block">
+<div class="crm-block crm-form-block crm-payment-plan-cancel-form-block membershipextras-cancel" data-settings="{$settings|escape}">
   {foreach from=$messages item=message}
     <div class="{if $message.type eq 'warning'}messages status no-popup{else}help{/if}">
       <i class="crm-i {if $message.type eq 'warning'}fa-exclamation-triangle{else}fa-info-circle{/if}" aria-hidden="true"></i>
@@ -21,10 +21,10 @@
         </thead>
         <tbody>
           {foreach from=$memberships item=membership}
-            <tr>
+            <tr data-membership-id="{$membership.id}">
               <td>{$membership.label|escape}</td>
               <td>{$membership.start_date_display}</td>
-              <td>{$membership.end_date_display}</td>
+              <td class="membershipextras-cancel-end-date">{$membership.end_date_display}</td>
               <td>{$membership.status|escape}</td>
             </tr>
           {/foreach}
@@ -42,6 +42,18 @@
         <div class="membershipextras-cancel-answer">
           {$form.cancel_reason.$value.html}
           <div class="description">{$help|escape}</div>
+        </div>
+      {/foreach}
+    </fieldset>
+  {/if}
+  {if $form.end_date_option}
+    <fieldset class="crm-section membershipextras-cancel-question membershipextras-cancel-end-date-question">
+      <legend>{$form.end_date_option.label}</legend>
+      {foreach from=$endDateHelp key=value item=help}
+        <div class="membershipextras-cancel-answer">
+          {$form.end_date_option.$value.html}
+          {if $value eq 'date'}{$form.end_date.html}{/if}
+          <div class="description" data-help="{$value}">{$help|escape}</div>
         </div>
       {/foreach}
     </fieldset>

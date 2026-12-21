@@ -1,0 +1,157 @@
+/**
+ * Keeps the cancel form in step with the answers.
+ *
+ * The form makes every text on the server. This script only shows and hides
+ * them, and fills in the dates chosen.
+ */
+(function ($) {
+  'use strict';
+
+  var ENDED = 'is_ended';
+
+  /**
+   * Sets up one cancel form. It can be opened in a page or in a popup.
+   */
+  function init($block) {
+    if ($block.data('membershipextrasCancelReady')) {
+      return;
+    }
+    $block.data('membershipextrasCancelReady', true);
+
+    var settings = $block.data('settings');
+    var $form = $block.closest('form');
+    var $reason = $form.find('input[name="cancel_reason"]');
+    var $endDateOption = $form.find('input[name="end_date_option"]');
+    var $endDate = $form.find('input[name="end_date"]');
+
+    /**
+     * Reads what staff have answered so far.
+     */
+    function getAnswers() {
+      return {
+        reason: $reason.length ? $reason.filter(':checked').val() : null,
+        endDateOption: $endDateOption.filter(':checked').val(),
+        endDate: $endDate.val() || ''
+      };
+    }
+
+    /**
+     * Gets the date that the memberships end on, as Y-m-d, or null to keep them.
+     */
+    function getNewEndDate(answers) {
+      if (!settings.endDate || answers.reason !== 'member_leaving') {
+        return null;
+      }
+      if (answers.endDateOption === 'today') {
+        return settings.endDate.today;
+      }
+      if (answers.endDateOption === 'date') {
+        return answers.endDate || null;
+      }
+
+      return null;
+    }
+
+    /**
+     * Works out which memberships a new end date changes, as the server does.
+     */
+    function getEndDateChanges(newEndDate) {
+      var live = $.grep(settings.memberships, function (membership) {
+        return !membership[ENDED];
+      });
+
+      return {
+        tooEarly: $.grep(live, function (membership) {
+          return newEndDate && membership.start_date && newEndDate < membership.start_date;
+        }),
+        changing: $.grep(live, function (membership) {
+          return newEndDate && (!membership.end_date || newEndDate < membership.end_date);
+        })
+      };
+    }
+
+    function formatNewEndDate(answers, newEndDate) {
+      return answers.endDateOption === 'today' ? settings.endDate.today_display : CRM.utils.formatDate(newEndDate);
+    }
+
+    function updateEndDateQuestion(answers, newEndDate, changes) {
+      var $question = $form.find('.membershipextras-cancel-end-date-question');
+      var $hint = $question.find('[data-help="date"]');
+      var hint = settings.endDate.help.date;
+
+      $question.toggle(answers.reason === 'member_leaving');
+      if (answers.endDateOption === 'date') {
+        if (!newEndDate) {
+          hint = settings.endDate.hints.empty;
+        }
+        else if (changes.tooEarly.length) {
+          hint = changes.tooEarly[0].too_early_hint;
+        }
+        else if (!changes.changing.length) {
+          hint = settings.endDate.hints.unchanged;
+        }
+        else if (newEndDate > settings.endDate.today) {
+          hint = settings.endDate.hints.future;
+        }
+      }
+      $hint.text(hint);
+    }
+
+    /**
+     * Shows the new end date in the table, next to the one it replaces.
+     */
+    function updateMembershipsTable(answers, newEndDate, changes) {
+      var changingIDs = $.map(changes.changing, function (membership) {
+        return membership.id;
+      });
+
+      $.each(settings.memberships, function (i, membership) {
+        var $cell = $form.find('tr[data-membership-id="' + membership.id + '"] .membershipextras-cancel-end-date');
+        var isChanging = !changes.tooEarly.length && $.inArray(membership.id, changingIDs) !== -1;
+
+        $cell.empty();
+        if (!isChanging) {
+          $cell.text(membership.end_date_display);
+          return;
+        }
+        if (membership.end_date_display) {
+          $cell.append($('<s>').text(membership.end_date_display), ' \u2192 ');
+        }
+        $cell.append($('<strong>').text(formatNewEndDate(answers, newEndDate)));
+      });
+    }
+
+    function update() {
+      var answers = getAnswers();
+      var newEndDate = getNewEndDate(answers);
+      var changes = getEndDateChanges(newEndDate);
+
+      if (settings.endDate) {
+        updateEndDateQuestion(answers, newEndDate, changes);
+      }
+      updateMembershipsTable(answers, newEndDate, changes);
+    }
+
+    $form.on('change', 'input[name="cancel_reason"], input[name="end_date_option"], input[name="end_date"]', update);
+
+    // Clicking or typing in the date field selects "On another date". The
+    // visible date input is added by CiviCRM after this runs.
+    $form.on('focus input', '.membershipextras-cancel-end-date-question input.crm-form-date', function () {
+      var $other = $endDateOption.filter('[value="date"]');
+      if (!$other.prop('checked')) {
+        $other.prop('checked', true).trigger('change');
+      }
+    });
+
+    update();
+  }
+
+  function initAll() {
+    $('.membershipextras-cancel').each(function () {
+      init($(this));
+    });
+  }
+
+  $(initAll);
+  $(document).on('crmLoad', initAll);
+})(CRM.$);

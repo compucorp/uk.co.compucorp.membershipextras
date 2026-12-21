@@ -115,6 +115,74 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $this->assertNull(CRM_Core_DAO::getFieldValue('CRM_Member_DAO_Membership', $membershipID, 'contribution_recur_id'));
   }
 
+  public function testEndDateQuestionDefaultsToKeep(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $form = $this->getForm($this->openForm($planID));
+
+    $this->assertTrue($form->elementExists('end_date_option'));
+    $this->assertTrue($form->elementExists('end_date'));
+    $this->assertSame('keep', $form->setDefaultValues()['end_date_option']);
+  }
+
+  public function testAnotherDateNeedsADate(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $errors = $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'end_date_option' => 'date', 'end_date' => ''], FormWrapper::VALIDATED)->getValidationOutput();
+
+    $this->assertSame(['end_date' => 'Choose a date.'], $errors);
+  }
+
+  public function testEndDateBeforeTheStartDateIsAnError(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET start_date = '2026-06-01' WHERE id = {$membershipID}");
+
+    $errors = $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'end_date_option' => 'date', 'end_date' => '2026-05-31'], FormWrapper::VALIDATED)->getValidationOutput();
+
+    $this->assertStringStartsWith('The end date cannot be before the start date of Gold Member', $errors['end_date']);
+  }
+
+  public function testTodayBeforeTheStartDateIsAnError(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    $tomorrow = date('Y-m-d', strtotime('+1 day'));
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET start_date = '{$tomorrow}' WHERE id = {$membershipID}");
+
+    $errors = $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'end_date_option' => 'today'], FormWrapper::VALIDATED)->getValidationOutput();
+
+    $this->assertArrayHasKey('end_date_option', $errors);
+  }
+
+  public function testFutureDateIsAllowed(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $future = date('Y-m-d', strtotime('+1 month'));
+
+    $errors = $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'end_date_option' => 'date', 'end_date' => $future], FormWrapper::VALIDATED)->getValidationOutput();
+
+    $this->assertSame([], $errors);
+  }
+
+  public function testEndDateIsIgnoredWhenPayingAnotherWay(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $errors = $this->openForm($planID, ['cancel_reason' => 'pay_another_way', 'end_date_option' => 'date', 'end_date' => ''], FormWrapper::VALIDATED)->getValidationOutput();
+
+    $this->assertSame([], $errors);
+  }
+
+  public function testSubmittingSetsTheChosenEndDate(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    $endDate = (string) CRM_Core_DAO::getFieldValue('CRM_Member_DAO_Membership', $membershipID, 'end_date');
+    $newEndDate = date('Y-m-d', strtotime($endDate . ' -1 day'));
+
+    $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'end_date_option' => 'date', 'end_date' => $newEndDate], FormWrapper::SUBMITTED);
+
+    $this->assertSame($newEndDate, CRM_Core_DAO::getFieldValue('CRM_Member_DAO_Membership', $membershipID, 'end_date'));
+    $this->assertSame('Cancelled', $this->getMembershipStatus($membershipID));
+  }
+
   /**
    * @dataProvider provideRecordsWithoutMemberships
    */

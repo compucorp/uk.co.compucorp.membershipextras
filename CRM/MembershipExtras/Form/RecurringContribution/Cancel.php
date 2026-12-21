@@ -114,6 +114,21 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
       $this->assign('reasonHelp', $reasonQuestion['help']);
     }
 
+    $endDateQuestion = $this->content->getEndDateQuestion();
+    if ($endDateQuestion) {
+      $this->addRadio('end_date_option', $endDateQuestion['label'], $endDateQuestion['options']);
+      $this->add('datepicker', 'end_date', ts('End date'), [], FALSE, ['time' => FALSE]);
+      $this->assign('endDateHelp', $endDateQuestion['help']);
+      $this->addFormRule([self::class, 'formRule'], $this);
+    }
+
+    // The script only shows, hides and fills in. Every text is made here.
+    $this->assign('settings', json_encode([
+      'memberships' => $this->content->getMemberships(),
+      'endDate' => $endDateQuestion,
+    ]));
+    Civi::resources()->addScriptFile('uk.co.compucorp.membershipextras', 'js/cancelRecurringContribution.js');
+
     $this->addButtons([
       [
         'type' => 'submit',
@@ -128,11 +143,43 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
   }
 
   /**
+   * Checks the end date, when the member is leaving.
+   *
+   * @param array $values
+   * @param array $files
+   * @param self $form
+   *
+   * @return array|true
+   */
+  public static function formRule($values, $files, $form) {
+    if (($values['cancel_reason'] ?? NULL) !== Answers::REASON_LEAVING) {
+      return TRUE;
+    }
+
+    switch ($values['end_date_option'] ?? NULL) {
+      case Answers::END_DATE_TODAY:
+        $error = $form->content->checkEndDate(CRM_Utils_Time::date('Y-m-d'));
+        return $error ? ['end_date_option' => $error] : TRUE;
+
+      case Answers::END_DATE_OTHER:
+        if (empty($values['end_date'])) {
+          return ['end_date' => ts('Choose a date.')];
+        }
+        $error = $form->content->checkEndDate($values['end_date']);
+        return $error ? ['end_date' => $error] : TRUE;
+
+      default:
+        return TRUE;
+    }
+  }
+
+  /**
    * @inheritdoc
    */
   public function setDefaultValues() {
     return [
       'cancel_reason' => Answers::REASON_LEAVING,
+      'end_date_option' => Answers::END_DATE_KEEP,
     ];
   }
 
@@ -147,8 +194,8 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
     $classification = Classifier::classify($this->id);
     $answers = new Answers(
       $values['cancel_reason'] ?? Answers::REASON_LEAVING,
-      Answers::END_DATE_KEEP,
-      NULL,
+      $values['end_date_option'] ?? Answers::END_DATE_KEEP,
+      empty($values['end_date']) ? NULL : $values['end_date'],
       !empty($values['cancel_pending_installments']) ? Answers::INSTALMENTS_CANCEL : Answers::INSTALMENTS_LEAVE
     );
 
