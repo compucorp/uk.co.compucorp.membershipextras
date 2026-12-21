@@ -46,7 +46,7 @@
       {/foreach}
     </fieldset>
   {/if}
-  {if $form.end_date_option}
+  {if array_key_exists('end_date_option', $form)}
     <fieldset class="crm-section membershipextras-cancel-question membershipextras-cancel-end-date-question">
       <legend>{$form.end_date_option.label}</legend>
       {foreach from=$endDateHelp key=value item=help}
