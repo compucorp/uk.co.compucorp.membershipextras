@@ -20,6 +20,21 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
   public const INFO = 'info';
 
   /**
+   * Stands for the chosen end date in a text, until the script fills it in.
+   */
+  public const DATE_MARKER = '__DATE__';
+
+  /**
+   * The answers that the form opens with, as the "On confirm" lines see them.
+   */
+  public const DEFAULT_STATE = [
+    'reason' => Answers::REASON_LEAVING,
+    'end' => 'keep',
+    'changed' => 0,
+    'instalments' => Answers::INSTALMENTS_CANCEL,
+  ];
+
+  /**
    * @var \CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification
    */
   private $classification;
@@ -314,6 +329,248 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
   }
 
   /**
+   * Gets every line that the "On confirm" list can show, in order.
+   *
+   * A line says when it applies, as values to compare with the answers:
+   * reason, end (keep, empty, too_early, none or changed), changed (how many
+   * end dates change) and instalments. A line without them always applies.
+   *
+   * @return array[]
+   *   Each with the text, when it applies, and whether it applies to the
+   *   answers that the form opens with.
+   */
+  public function getConfirmLines(): array {
+    $lines = [];
+    $add = function (string $text, array $when = []) use (&$lines) {
+      $lines[] = ['text' => $text, 'when' => $when];
+    };
+    $recurID = $this->classification->getRecurID();
+
+    if ($this->classification->isPaymentPlan()) {
+      $add(ts('Plan #%1 set to Cancelled, auto-renew off', [1 => $recurID]));
+    }
+    elseif (!empty($this->memberships)) {
+      $add(ts('Recurring contribution #%1 set to Cancelled, auto-renew off', [1 => $recurID]));
+    }
+    else {
+      $add(ts('Recurring contribution #%1 set to Cancelled', [1 => $recurID]));
+    }
+
+    $add(Wording::describeMandate($this->mandate));
+    foreach ($this->classification->getEarlierOpenPlanIDs() as $planID) {
+      $add(ts('Earlier plan #%1 set to Cancelled, auto-renew off', [1 => $planID]));
+    }
+    if ($this->classification->isOldPeriod()) {
+      $add(ts('Plan #%1 and the memberships unchanged', [1 => $this->classification->getCurrentPlanID()]));
+    }
+
+    $this->addMembershipLines($add);
+    $this->addInstalmentLines($add);
+
+    $notChanged = $this->listContributionsNotChanged();
+    if ($notChanged) {
+      $add($notChanged);
+    }
+    if (!empty($this->memberships)) {
+      foreach (Answers::getReasonLabels() as $reason => $label) {
+        $add(ts('Reason recorded: %1', [1 => $label]), ['reason' => $reason]);
+      }
+    }
+    $add(ts('Activity recorded on %1', [1 => Wording::joinWithAnd($this->getActivityContactNames())]));
+
+    foreach ($lines as &$line) {
+      $line['is_default'] = self::appliesTo($line['when'], self::DEFAULT_STATE);
+    }
+
+    return $lines;
+  }
+
+  /**
+   * Checks whether a line applies to the answers given.
+   */
+  public static function appliesTo(array $when, array $state): bool {
+    foreach ($when as $key => $value) {
+      if ((string) ($state[$key] ?? '') !== (string) $value) {
+        return FALSE;
+      }
+    }
+
+    return TRUE;
+  }
+
+  private function addMembershipLines(callable $add): void {
+    if (empty($this->memberships)) {
+      return;
+    }
+
+    $leaving = ['reason' => Answers::REASON_LEAVING];
+    $live = array_values(array_filter($this->memberships, fn($membership) => !$membership['is_ended']));
+    if ($live) {
+      $add($this->describeMembershipChange($live, TRUE), $leaving);
+    }
+    $add($this->describeMembershipChange($this->memberships, FALSE), ['reason' => Answers::REASON_PAY_ANOTHER_WAY]);
+
+    $liveCount = count($live);
+    if ($liveCount > 0) {
+      $add($liveCount === 1 ? ts('Membership end date unchanged') : ts('Membership end dates unchanged'), $leaving + ['end' => 'keep']);
+      $add(ts('End date: no date chosen yet'), $leaving + ['end' => 'empty']);
+      $add(ts('End date: the date chosen is before a membership start date'), $leaving + ['end' => 'too_early']);
+      $add(ts('No end dates changed'), $leaving + ['end' => 'none']);
+      for ($changed = 1; $changed <= $liveCount; $changed++) {
+        $add($this->describeEndDateChange($changed, $liveCount), $leaving + ['end' => 'changed', 'changed' => $changed]);
+      }
+    }
+
+    foreach ($this->memberships as $membership) {
+      if ($membership['is_ended']) {
+        $add(ts('%1 membership already %2, will not be changed', [1 => $membership['type'], 2 => $membership['status']]), $leaving);
+      }
+    }
+  }
+
+  /**
+   * Says what happens to the memberships, and how many are on other contacts.
+   */
+  private function describeMembershipChange(array $memberships, bool $isCancelled): string {
+    $count = count($memberships);
+    if ($count === 1) {
+      if ($isCancelled) {
+        return ts('Membership set to Cancelled');
+      }
+
+      return $this->classification->isPaymentPlan()
+        ? ts('Membership detached from the plan, status and dates unchanged')
+        : ts('Membership detached from the recurring contribution, status and dates unchanged');
+    }
+
+    $ownerID = $this->getOwnerID();
+    $onOthers = count(array_filter($memberships, fn($membership) => $membership['contact_id'] !== $ownerID));
+    $subject = $onOthers > 0
+      ? ts('%1 memberships (%2 on another contact)', [1 => $count, 2 => $onOthers])
+      : ts('%1 memberships', [1 => $count]);
+    if ($isCancelled) {
+      return ts('%1 set to Cancelled', [1 => $subject]);
+    }
+
+    return $this->classification->isPaymentPlan()
+      ? ts('%1 detached from the plan, status and dates unchanged', [1 => $subject])
+      : ts('%1 detached from the recurring contribution, status and dates unchanged', [1 => $subject]);
+  }
+
+  private function describeEndDateChange(int $changed, int $liveCount): string {
+    if ($liveCount === 1) {
+      return ts('Membership end date set to %1', [1 => self::DATE_MARKER]);
+    }
+
+    $text = ts('End date of %count membership set to %1', [
+      1 => self::DATE_MARKER,
+      'count' => $changed,
+      'plural' => 'End date of %count memberships set to %1',
+    ]);
+    if ($changed < $liveCount) {
+      $text .= '. ' . ts('%1 already ended, end date kept', [1 => $liveCount - $changed]);
+    }
+
+    return $text;
+  }
+
+  private function addInstalmentLines(callable $add): void {
+    if (!$this->classification->isPaymentPlan()) {
+      if (!empty($this->unpaid[$this->classification->getRecurID()]['Pending'])) {
+        $add(ts('Pending contributions cancelled'));
+      }
+
+      return;
+    }
+
+    $question = $this->getInstalmentsQuestion();
+    if (!$question) {
+      $add(ts('No unpaid instalments'));
+
+      return;
+    }
+
+    $params = [1 => $question['amount'], 'count' => $question['count']];
+    $add(ts('%count unpaid instalment cancelled (%1)', $params + ['plural' => '%count unpaid instalments cancelled (%1)']), ['instalments' => Answers::INSTALMENTS_CANCEL]);
+
+    $leave = ['instalments' => Answers::INSTALMENTS_LEAVE];
+    if ($question['leave_note'] && $this->isGoCardless()) {
+      $add(ts('%count unpaid instalment left open (%1), no longer collected by GoCardless', $params + ['plural' => '%count unpaid instalments left open (%1), no longer collected by GoCardless']), $leave);
+    }
+    elseif ($question['leave_note']) {
+      $add(ts('%count unpaid instalment left open (%1), can no longer be added to a Direct Debit batch', $params + ['plural' => '%count unpaid instalments left open (%1), can no longer be added to a Direct Debit batch']), $leave);
+    }
+    else {
+      $add(ts('%count unpaid instalment left open (%1)', $params + ['plural' => '%count unpaid instalments left open (%1)']), $leave);
+    }
+  }
+
+  /**
+   * Counts the Partially paid and Failed contributions, for the list.
+   */
+  private function listContributionsNotChanged(): ?string {
+    [$partiallyPaid, $failed] = $this->countContributionsNotChanged();
+    $isPlan = $this->classification->isPaymentPlan();
+    if ($partiallyPaid > 0 && $failed > 0) {
+      $params = [1 => $partiallyPaid, 2 => $failed];
+      if ($partiallyPaid === 1 && $failed === 1) {
+        return $isPlan ? ts('%1 Partially paid and %2 Failed instalment not changed', $params) : ts('%1 Partially paid and %2 Failed contribution not changed', $params);
+      }
+
+      return $isPlan ? ts('%1 Partially paid and %2 Failed instalments not changed', $params) : ts('%1 Partially paid and %2 Failed contributions not changed', $params);
+    }
+    if ($partiallyPaid > 0) {
+      $params = ['count' => $partiallyPaid];
+      return $isPlan
+        ? ts('%count Partially paid instalment not changed', $params + ['plural' => '%count Partially paid instalments not changed'])
+        : ts('%count Partially paid contribution not changed', $params + ['plural' => '%count Partially paid contributions not changed']);
+    }
+    if ($failed > 0) {
+      $params = ['count' => $failed];
+      return $isPlan
+        ? ts('%count Failed instalment not changed', $params + ['plural' => '%count Failed instalments not changed'])
+        : ts('%count Failed contribution not changed', $params + ['plural' => '%count Failed contributions not changed']);
+    }
+
+    return NULL;
+  }
+
+  /**
+   * @return int[]
+   *   How many are Partially paid, and how many Failed.
+   */
+  private function countContributionsNotChanged(): array {
+    $partiallyPaid = $failed = 0;
+    foreach ($this->classification->getRecurIDsToCancel() as $recurID) {
+      $partiallyPaid += count($this->unpaid[$recurID]['Partially paid'] ?? []);
+      $failed += count($this->unpaid[$recurID]['Failed'] ?? []);
+    }
+
+    return [$partiallyPaid, $failed];
+  }
+
+  /**
+   * Names the contacts that the activity is recorded on, as Activity does.
+   *
+   * @return string[]
+   */
+  private function getActivityContactNames(): array {
+    $contactIDs = array_values(array_unique(array_merge([$this->getOwnerID()], array_column($this->memberships, 'contact_id'))));
+    $names = \Civi\Api4\Contact::get(FALSE)
+      ->addSelect('id', 'display_name')
+      ->addWhere('id', 'IN', $contactIDs)
+      ->execute()
+      ->indexBy('id')
+      ->column('display_name');
+
+    return array_values(array_filter(array_map(fn($contactID) => $names[$contactID] ?? NULL, $contactIDs)));
+  }
+
+  private function getOwnerID(): int {
+    return (int) CRM_Core_DAO::getFieldValue('CRM_Contribute_DAO_ContributionRecur', $this->classification->getRecurID(), 'contact_id');
+  }
+
+  /**
    * Says what leaving the instalments open means on an old period.
    *
    * The plan is no longer collected by Direct Debit once it is cancelled, but
@@ -343,12 +600,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
    */
   private function describeContributionsNotChanged(): ?string {
     $isPlan = $this->classification->isPaymentPlan();
-    $counts = ['Partially paid' => 0, 'Failed' => 0];
-    foreach ($this->classification->getRecurIDsToCancel() as $recurID) {
-      foreach (array_keys($counts) as $status) {
-        $counts[$status] += count($this->unpaid[$recurID][$status] ?? []);
-      }
-    }
+    $counts = array_combine(['Partially paid', 'Failed'], $this->countContributionsNotChanged());
 
     $parts = [];
     if ($counts['Partially paid'] > 0) {

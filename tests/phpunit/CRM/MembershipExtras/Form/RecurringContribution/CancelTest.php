@@ -206,6 +206,25 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
   }
 
   /**
+   * @dataProvider provideSubmitButtons
+   */
+  public function testButtons(string $record, string $submitLabel): void {
+    $contactID = $this->createContact();
+    $recurID = $record === 'plan' ? $this->createPlan($contactID, [$this->createMembershipType()]) : $this->createRecurringContribution($contactID);
+
+    $buttons = $this->getForm($this->openForm($recurID))->getElement('buttons')->getElements();
+
+    $this->assertSame([$submitLabel, 'Close'], array_map(fn($button) => trim(strip_tags($button->toHtml())), $buttons));
+  }
+
+  public function provideSubmitButtons(): array {
+    return [
+      'plan' => ['plan', 'Cancel payment plan'],
+      'donation' => ['donation', 'Cancel recurring contribution'],
+    ];
+  }
+
+  /**
    * @dataProvider provideRecordsWithoutMemberships
    */
   public function testNoReasonQuestionWithoutMemberships(string $record): void {

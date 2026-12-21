@@ -76,6 +76,14 @@
       {/if}
     </fieldset>
   {/if}
+  <div class="crm-section membershipextras-cancel-confirm">
+    <h3>{ts}On confirm{/ts}</h3>
+    <ul>
+      {foreach from=$confirmLines key=index item=line}
+        <li data-line="{$index}"{if !$line.is_default} style="display: none;"{/if}>{$line.text|escape}</li>
+      {/foreach}
+    </ul>
+  </div>
   <div class="crm-submit-buttons">
     {include file="CRM/common/formButtons.tpl" location="bottom"}
   </div>

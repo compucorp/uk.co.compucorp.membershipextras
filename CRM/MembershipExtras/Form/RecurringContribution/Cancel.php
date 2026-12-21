@@ -107,22 +107,27 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
       $this->assign('instalmentsQuestion', $instalmentsQuestion);
     }
 
+    $confirmLines = $this->content->getConfirmLines();
+    $this->assign('confirmLines', $confirmLines);
+
     // The script only shows, hides and fills in. Every text is made here.
     $this->assign('settings', json_encode([
       'memberships' => $this->content->getMemberships(),
       'endDate' => $endDateQuestion,
+      'confirmLines' => $confirmLines,
+      'dateMarker' => FormContent::DATE_MARKER,
     ]));
     Civi::resources()->addScriptFile('uk.co.compucorp.membershipextras', 'js/cancelRecurringContribution.js');
 
     $this->addButtons([
       [
         'type' => 'submit',
-        'name' => ts('Yes'),
+        'name' => $this->classification->isPaymentPlan() ? ts('Cancel payment plan') : ts('Cancel recurring contribution'),
         'isDefault' => TRUE,
       ],
       [
         'type' => 'cancel',
-        'name' => ts('No'),
+        'name' => ts('Close'),
       ],
     ]);
   }

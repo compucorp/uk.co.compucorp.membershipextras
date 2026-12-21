@@ -123,6 +123,56 @@
       });
     }
 
+    /**
+     * Describes the answers the way the "On confirm" lines say when they apply.
+     */
+    function getState(answers, newEndDate, changes) {
+      var end = 'keep';
+      if (answers.reason === 'member_leaving' && answers.endDateOption !== 'keep') {
+        if (!newEndDate) {
+          end = 'empty';
+        }
+        else if (changes.tooEarly.length) {
+          end = 'too_early';
+        }
+        else if (!changes.changing.length) {
+          end = 'none';
+        }
+        else {
+          end = 'changed';
+        }
+      }
+
+      return {
+        reason: answers.reason,
+        end: end,
+        changed: end === 'changed' ? changes.changing.length : 0,
+        instalments: answers.instalments
+      };
+    }
+
+    function appliesTo(when, state) {
+      var applies = true;
+      $.each(when, function (key, value) {
+        if (String(state[key]) !== String(value)) {
+          applies = false;
+        }
+      });
+
+      return applies;
+    }
+
+    function updateConfirmLines(answers, newEndDate, state) {
+      $.each(settings.confirmLines, function (index, line) {
+        var $line = $form.find('.membershipextras-cancel-confirm li[data-line="' + index + '"]');
+        var text = line.text;
+        if (newEndDate && text.indexOf(settings.dateMarker) !== -1) {
+          text = text.split(settings.dateMarker).join(formatNewEndDate(answers, newEndDate));
+        }
+        $line.text(text).toggle(appliesTo(line.when, state));
+      });
+    }
+
     function update() {
       var answers = getAnswers();
       var newEndDate = getNewEndDate(answers);
@@ -133,6 +183,7 @@
       }
       updateMembershipsTable(answers, newEndDate, changes);
       $form.find('.membershipextras-cancel-leave-note').toggle(answers.instalments === 'leave');
+      updateConfirmLines(answers, newEndDate, getState(answers, newEndDate, changes));
     }
 
     $form.on('change', 'input[name="cancel_reason"], input[name="end_date_option"], input[name="end_date"], input[name="pending_instalments"]', update);

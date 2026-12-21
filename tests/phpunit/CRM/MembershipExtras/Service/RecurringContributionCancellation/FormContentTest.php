@@ -419,6 +419,133 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertSame('2 Failed contributions will not be changed. They stay for you to deal with.', $this->getContent($donationID)->getNotices()[0]['text']);
   }
 
+  public function testConfirmLinesForTheDefaultAnswers(): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->keepPending($oldPlanID, 1);
+    $this->keepPending($newPlanID, 2);
+
+    $this->assertSame([
+      "Plan #{$newPlanID} set to Cancelled, auto-renew off",
+      'Nothing sent to a payment provider',
+      "Earlier plan #{$oldPlanID} set to Cancelled, auto-renew off",
+      'Membership set to Cancelled',
+      'Membership end date unchanged',
+      '3 unpaid instalments cancelled (' . CRM_Utils_Money::format(30) . ')',
+      'Reason recorded: The member is leaving',
+      'Activity recorded on Jane Smith',
+    ], $this->getConfirmLines($this->getContent($newPlanID)));
+  }
+
+  public function testConfirmLinesWhenTheInstalmentsAreLeftOpen(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->keepPending($planID, 2);
+
+    $lines = $this->getConfirmLines($this->getContent($planID), ['instalments' => 'leave']);
+
+    $this->assertContains('2 unpaid instalments left open (' . CRM_Utils_Money::format(20) . ')', $lines);
+    $this->assertNotContains('2 unpaid instalments cancelled (' . CRM_Utils_Money::format(20) . ')', $lines);
+  }
+
+  public function testConfirmLinesForAnOldPeriodOnGoCardless(): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->keepPending($oldPlanID, 1);
+    $this->useMandate('gocardless', [$oldPlanID, $newPlanID]);
+
+    $this->assertSame([
+      "Plan #{$oldPlanID} set to Cancelled, auto-renew off",
+      'GoCardless not contacted, mandate stays active',
+      "Plan #{$newPlanID} and the memberships unchanged",
+      '1 unpaid instalment left open (' . CRM_Utils_Money::format(10) . '), no longer collected by GoCardless',
+      'Activity recorded on Jane Smith',
+    ], $this->getConfirmLines($this->getContent($oldPlanID), ['instalments' => 'leave']));
+  }
+
+  public function testConfirmLinesNameEveryContactOfThePlan(): void {
+    [$planID] = $this->createPlanWithInheritedMembership();
+
+    $lines = $this->getConfirmLines($this->getContent($planID));
+
+    $this->assertContains('2 memberships (1 on another contact) set to Cancelled', $lines);
+    $this->assertContains('Activity recorded on Acme and Tom Smith', $lines);
+  }
+
+  public function testConfirmLinesWhenPayingAnotherWay(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $lines = $this->getConfirmLines($this->getContent($planID), ['reason' => 'pay_another_way']);
+
+    $this->assertContains('Membership detached from the plan, status and dates unchanged', $lines);
+    $this->assertContains('Reason recorded: The member will pay another way', $lines);
+    $this->assertNotContains('Membership end date unchanged', $lines);
+  }
+
+  public function testConfirmLinesForEndDates(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType('Associate Member'), $this->createMembershipType()]);
+    $content = $this->getContent($planID);
+    $marker = FormContent::DATE_MARKER;
+
+    $this->assertContains('Membership end dates unchanged', $this->getConfirmLines($content));
+    $this->assertContains('End date: no date chosen yet', $this->getConfirmLines($content, ['end' => 'empty']));
+    $this->assertContains('End date: the date chosen is before a membership start date', $this->getConfirmLines($content, ['end' => 'too_early']));
+    $this->assertContains('No end dates changed', $this->getConfirmLines($content, ['end' => 'none']));
+    $this->assertContains("End date of 1 membership set to {$marker}. 1 already ended, end date kept", $this->getConfirmLines($content, ['end' => 'changed', 'changed' => 1]));
+    $this->assertContains("End date of 2 memberships set to {$marker}", $this->getConfirmLines($content, ['end' => 'changed', 'changed' => 2]));
+  }
+
+  public function testConfirmLinesForAnEndedMembership(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType('Associate Member'), $this->createMembershipType()]);
+    $cancelledID = (int) CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET status_id = {$cancelledID} WHERE id = {$this->getMembershipIDsOnPlan($planID)[0]}");
+
+    $lines = $this->getConfirmLines($this->getContent($planID));
+
+    $this->assertContains('Membership set to Cancelled', $lines);
+    $this->assertContains('Associate Member membership already Cancelled, will not be changed', $lines);
+  }
+
+  public function testConfirmLinesForADonation(): void {
+    $contactID = $this->createContact();
+    $donationID = $this->createRecurringContribution($contactID);
+    $this->createContribution($contactID, $donationID, 'Pending');
+    $this->createContribution($contactID, $donationID, 'Failed');
+
+    $this->assertSame([
+      "Recurring contribution #{$donationID} set to Cancelled",
+      'Nothing sent to a payment provider',
+      'Pending contributions cancelled',
+      '1 Failed contribution not changed',
+      'Activity recorded on Jane Smith',
+    ], $this->getConfirmLines($this->getContent($donationID)));
+  }
+
+  public function testConfirmLinesWithoutUnpaidInstalments(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    [$first, $second] = $this->getPendingIDs($planID, 2);
+    $this->keepPending($planID, 2);
+    $this->setContributionStatus($first, 'Partially paid');
+    $this->setContributionStatus($second, 'Failed');
+
+    $lines = $this->getConfirmLines($this->getContent($planID));
+
+    $this->assertContains('No unpaid instalments', $lines);
+    $this->assertContains('1 Partially paid and 1 Failed instalment not changed', $lines);
+  }
+
+  /**
+   * Gets the lines that the list shows for some answers.
+   *
+   * @return string[]
+   */
+  private function getConfirmLines(FormContent $content, array $answers = []): array {
+    $state = $answers + FormContent::DEFAULT_STATE;
+    $lines = array_filter($content->getConfirmLines(), fn($line) => FormContent::appliesTo($line['when'], $state));
+    if (empty($answers)) {
+      $this->assertSame(array_column($lines, 'text'), array_column(array_filter($content->getConfirmLines(), fn($line) => $line['is_default']), 'text'));
+    }
+
+    return array_values(array_column($lines, 'text'));
+  }
+
   private function useMandate(string $provider, array $usedBy): void {
     $this->usage = ['provider' => $provider, 'has_mandate' => TRUE, 'used_by' => $usedBy];
   }
