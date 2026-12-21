@@ -46,11 +46,6 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
   private $content;
 
   /**
-   * @var bool
-   */
-  private $isMembershipextrasPaymentPlan;
-
-  /**
    * @inheritdoc
    */
   public function preProcess() {
@@ -58,7 +53,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
     $this->contactID = CRM_Utils_Request::retrieve('cid', 'Positive', $this);
 
     $this->recurContribution = \Civi\Api4\ContributionRecur::get(FALSE)
-      ->addSelect('payment_processor_id', 'payment_processor_id:name', 'contribution_status_id:label', 'custom.*')
+      ->addSelect('contribution_status_id:label')
       ->addWhere('id', '=', $this->id)
       ->addWhere('is_test', 'IN', [TRUE, FALSE])
       ->execute()
@@ -73,11 +68,6 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
         2 => $this->recurContribution['contribution_status_id:label'],
       ]));
     }
-
-    // If the is_active field is not set, it means this recurring contribution was not created using Membershipextras
-    // and might have been created using different method such as using Contribution Pages.
-    $this->isMembershipextrasPaymentPlan = $this->recurContribution['payment_plan_extra_attributes.is_active'] !== NULL;
-    $this->assign('isMembershipextrasPaymentPlan', $this->isMembershipextrasPaymentPlan);
 
     $this->classification = Classifier::classify($this->id);
     $this->content = new FormContent($this->classification, new Mandate($this->classification));
@@ -97,17 +87,6 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
       $this->setTitle(ts('Cancel Recurring Contribution #%1', [1 => $this->id]));
     }
 
-    if ($this->isMembershipextrasPaymentPlan) {
-      $this->add(
-        'checkbox',
-        'cancel_pending_installments',
-        ts('Do you wish to cancel any pending instalment contribution?'),
-        '',
-        FALSE
-      );
-
-    }
-
     $reasonQuestion = $this->content->getReasonQuestion();
     if ($reasonQuestion) {
       $this->addRadio('cancel_reason', $reasonQuestion['label'], Answers::getReasonLabels(), [], NULL, TRUE);
@@ -120,6 +99,12 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
       $this->add('datepicker', 'end_date', ts('End date'), [], FALSE, ['time' => FALSE]);
       $this->assign('endDateHelp', $endDateQuestion['help']);
       $this->addFormRule([self::class, 'formRule'], $this);
+    }
+
+    $instalmentsQuestion = $this->content->getInstalmentsQuestion();
+    if ($instalmentsQuestion) {
+      $this->addRadio('pending_instalments', $instalmentsQuestion['label'], $instalmentsQuestion['options']);
+      $this->assign('instalmentsQuestion', $instalmentsQuestion);
     }
 
     // The script only shows, hides and fills in. Every text is made here.
@@ -180,6 +165,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
     return [
       'cancel_reason' => Answers::REASON_LEAVING,
       'end_date_option' => Answers::END_DATE_KEEP,
+      'pending_instalments' => Answers::INSTALMENTS_CANCEL,
     ];
   }
 
@@ -196,7 +182,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
       $values['cancel_reason'] ?? Answers::REASON_LEAVING,
       $values['end_date_option'] ?? Answers::END_DATE_KEEP,
       empty($values['end_date']) ? NULL : $values['end_date'],
-      !empty($values['cancel_pending_installments']) ? Answers::INSTALMENTS_CANCEL : Answers::INSTALMENTS_LEAVE
+      $values['pending_instalments'] ?? Answers::INSTALMENTS_CANCEL
     );
 
     try {

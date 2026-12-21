@@ -58,19 +58,23 @@
       {/foreach}
     </fieldset>
   {/if}
-  {if $isMembershipextrasPaymentPlan}
-  <table class="form-layout-compressed">
-    <tbody>
-      <tr>
-        <td class="label">
-          <label>{$form.cancel_pending_installments.label}</label>
-        </td>
-        <td>
-          {$form.cancel_pending_installments.html}
-        </td>
-      </tr>
-    </tbody>
-  </table>
+  {if $form.pending_instalments}
+    <fieldset class="crm-section membershipextras-cancel-question membershipextras-cancel-instalments">
+      <legend>{$form.pending_instalments.label}</legend>
+      <p class="description">{$instalmentsQuestion.count_line|escape}</p>
+      {foreach from=$instalmentsQuestion.help key=value item=help}
+        <div class="membershipextras-cancel-answer">
+          {$form.pending_instalments.$value.html}
+          <div class="description">{$help|escape}</div>
+        </div>
+      {/foreach}
+      {if $instalmentsQuestion.leave_note}
+        <div class="messages status no-popup membershipextras-cancel-leave-note">
+          <i class="crm-i fa-exclamation-triangle" aria-hidden="true"></i>
+          {$instalmentsQuestion.leave_note|escape}
+        </div>
+      {/if}
+    </fieldset>
   {/if}
   <div class="crm-submit-buttons">
     {include file="CRM/common/formButtons.tpl" location="bottom"}

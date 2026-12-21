@@ -328,6 +328,97 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertNull($this->getContent($planID)->checkEndDate('2026-05-31'));
   }
 
+  public function testInstalmentsQuestionCountsThisPlanAndTheEarlierOne(): void {
+    CRM_Utils_Time::setTime('2026-12-21 10:00:00');
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->keepPending($oldPlanID, 1);
+    $this->keepPending($newPlanID, 3);
+    $this->setDueDates($oldPlanID, ['2026-12-01']);
+    $this->setDueDates($newPlanID, ['2027-01-01', '2027-02-01', '2027-03-01']);
+
+    $question = $this->getContent($newPlanID)->getInstalmentsQuestion();
+    CRM_Utils_Time::resetTime();
+
+    $this->assertSame('What would you like to do with the unpaid instalments?', $question['label']);
+    $this->assertSame(sprintf('3 on this plan (%s) and 1 on plan #%d (%s). 1 was due before today.', CRM_Utils_Money::format(30), $oldPlanID, CRM_Utils_Money::format(10)), $question['count_line']);
+    $this->assertSame(['cancel' => 'Cancel them', 'leave' => 'Leave them open'], $question['options']);
+    $this->assertSame('I will chase payment or cancel them myself.', $question['help']['leave']);
+    $this->assertNull($question['leave_note']);
+    $this->assertSame(4, $question['count']);
+  }
+
+  public function testInstalmentsQuestionForOneInstalment(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->keepPending($planID, 1);
+    $this->setDueDates($planID, ['2099-01-01']);
+
+    $question = $this->getContent($planID)->getInstalmentsQuestion();
+
+    $this->assertSame('What would you like to do with the unpaid instalment?', $question['label']);
+    $this->assertSame(sprintf('1 on this plan (%s).', CRM_Utils_Money::format(10)), $question['count_line']);
+    $this->assertSame(['cancel' => 'Cancel it', 'leave' => 'Leave it open'], $question['options']);
+  }
+
+  public function testNoInstalmentsQuestionWithoutPendingInstalments(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->keepPending($planID, 0);
+
+    $this->assertNull($this->getContent($planID)->getInstalmentsQuestion());
+  }
+
+  public function testNoInstalmentsQuestionForADonation(): void {
+    $donationID = $this->createRecurringContribution($this->createContact());
+    $this->createContribution($this->createContact(), $donationID, 'Pending');
+
+    $this->assertNull($this->getContent($donationID)->getInstalmentsQuestion());
+  }
+
+  /**
+   * @dataProvider provideLeaveNotes
+   */
+  public function testLeaveNoteOnAnOldPeriod(string $provider, string $expected): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->useMandate($provider, [$oldPlanID, $newPlanID]);
+
+    $this->assertSame($expected, $this->getContent($oldPlanID)->getInstalmentsQuestion()['leave_note']);
+  }
+
+  public function provideLeaveNotes(): array {
+    return [
+      'GoCardless' => ['gocardless', 'These instalments stay Pending, but GoCardless will no longer collect them, apart from any already submitted.'],
+      'Manual Direct Debit' => ['manual_direct_debit', 'These instalments stay Pending, but you can no longer add them to a Direct Debit batch. Instalments already in a batch need to be removed manually.'],
+    ];
+  }
+
+  public function testNoLeaveNoteOnAnOfflineOldPeriod(): void {
+    [$oldPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+
+    $this->assertNull($this->getContent($oldPlanID)->getInstalmentsQuestion()['leave_note']);
+  }
+
+  public function testPartiallyPaidAndFailedInstalmentsAreNoted(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    [$first, $second] = $this->getPendingIDs($planID, 2);
+    $this->setContributionStatus($first, 'Partially paid');
+    $this->setContributionStatus($second, 'Failed');
+
+    $this->assertSame([[
+      'type' => FormContent::INFO,
+      'lead' => NULL,
+      'text' => 'One Partially paid instalment and one Failed instalment will not be changed. They stay for you to deal with.',
+    ],
+    ], $this->getContent($planID)->getNotices());
+  }
+
+  public function testSeveralFailedContributionsOfADonationAreNoted(): void {
+    $contactID = $this->createContact();
+    $donationID = $this->createRecurringContribution($contactID);
+    $this->createContribution($contactID, $donationID, 'Failed');
+    $this->createContribution($contactID, $donationID, 'Failed');
+
+    $this->assertSame('2 Failed contributions will not be changed. They stay for you to deal with.', $this->getContent($donationID)->getNotices()[0]['text']);
+  }
+
   private function useMandate(string $provider, array $usedBy): void {
     $this->usage = ['provider' => $provider, 'has_mandate' => TRUE, 'used_by' => $usedBy];
   }

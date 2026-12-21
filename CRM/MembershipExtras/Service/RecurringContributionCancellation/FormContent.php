@@ -133,7 +133,76 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
       $notices[] = ['type' => self::WARNING, 'lead' => ts('Already submitted:'), 'text' => $submitted];
     }
 
+    $notChanged = $this->describeContributionsNotChanged();
+    if ($notChanged) {
+      $notices[] = ['type' => self::INFO, 'lead' => NULL, 'text' => $notChanged];
+    }
+
     return $notices;
+  }
+
+  /**
+   * Gets the question about the unpaid instalments of a payment plan.
+   *
+   * It is asked when the plan, or an earlier plan cancelled with it, has a
+   * Pending instalment. Anything else cancels its Pending contributions.
+   *
+   * @return array|null
+   *   With the label, the count line, the answers, the help text under each
+   *   answer, the note shown while they are left open (or NULL), and the
+   *   count and amount of the instalments.
+   */
+  public function getInstalmentsQuestion(): ?array {
+    if (!$this->classification->isPaymentPlan()) {
+      return NULL;
+    }
+
+    $parts = [];
+    $count = $dueBeforeToday = 0;
+    $amount = 0.0;
+    $currency = NULL;
+    $today = CRM_Utils_Time::date('Y-m-d');
+    foreach ($this->classification->getRecurIDsToCancel() as $recurID) {
+      $pending = $this->unpaid[$recurID]['Pending'] ?? [];
+      if (empty($pending)) {
+        continue;
+      }
+
+      $planAmount = array_sum(array_column($pending, 'total_amount'));
+      $currency = $currency ?? $pending[0]['currency'];
+      $params = [1 => count($pending), 2 => CRM_Utils_Money::format($planAmount, $currency), 3 => $recurID];
+      $parts[] = $recurID === $this->classification->getRecurID()
+        ? ts('%1 on this plan (%2)', $params)
+        : ts('%1 on plan #%3 (%2)', $params);
+      $count += count($pending);
+      $amount += $planAmount;
+      $dueBeforeToday += count(array_filter($pending, fn($contribution) => substr((string) $contribution['receive_date'], 0, 10) < $today));
+    }
+    if ($count === 0) {
+      return NULL;
+    }
+
+    $countLine = ts('%1.', [1 => Wording::joinWithAnd($parts)]);
+    if ($dueBeforeToday > 0) {
+      $countLine .= ' ' . ts('%count was due before today.', ['count' => $dueBeforeToday, 'plural' => '%count were due before today.']);
+    }
+    $isOne = $count === 1;
+
+    return [
+      'label' => $isOne ? ts('What would you like to do with the unpaid instalment?') : ts('What would you like to do with the unpaid instalments?'),
+      'count_line' => $countLine,
+      'options' => [
+        Answers::INSTALMENTS_CANCEL => $isOne ? ts('Cancel it') : ts('Cancel them'),
+        Answers::INSTALMENTS_LEAVE => $isOne ? ts('Leave it open') : ts('Leave them open'),
+      ],
+      'help' => [
+        Answers::INSTALMENTS_CANCEL => ts("I don't expect to receive payment."),
+        Answers::INSTALMENTS_LEAVE => $isOne ? ts('I will chase payment or cancel it myself.') : ts('I will chase payment or cancel them myself.'),
+      ],
+      'leave_note' => $this->describeLeftOpen($isOne),
+      'count' => $count,
+      'amount' => CRM_Utils_Money::format($amount, $currency),
+    ];
   }
 
   /**
@@ -242,6 +311,66 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     }
 
     return NULL;
+  }
+
+  /**
+   * Says what leaving the instalments open means on an old period.
+   *
+   * The plan is no longer collected by Direct Debit once it is cancelled, but
+   * its instalments stay Pending.
+   */
+  private function describeLeftOpen(bool $isOne): ?string {
+    if (!$this->classification->isOldPeriod()) {
+      return NULL;
+    }
+
+    if ($this->isGoCardless()) {
+      return $isOne
+        ? ts('This instalment stays Pending, but GoCardless will no longer collect it, unless it was already submitted.')
+        : ts('These instalments stay Pending, but GoCardless will no longer collect them, apart from any already submitted.');
+    }
+    if ($this->mandate->getProvider() === 'manual_direct_debit') {
+      return $isOne
+        ? ts('This instalment stays Pending, but you can no longer add it to a Direct Debit batch. If it is already in a batch, it needs to be removed manually.')
+        : ts('These instalments stay Pending, but you can no longer add them to a Direct Debit batch. Instalments already in a batch need to be removed manually.');
+    }
+
+    return NULL;
+  }
+
+  /**
+   * Names the Partially paid and Failed contributions, which are never changed.
+   */
+  private function describeContributionsNotChanged(): ?string {
+    $isPlan = $this->classification->isPaymentPlan();
+    $counts = ['Partially paid' => 0, 'Failed' => 0];
+    foreach ($this->classification->getRecurIDsToCancel() as $recurID) {
+      foreach (array_keys($counts) as $status) {
+        $counts[$status] += count($this->unpaid[$recurID][$status] ?? []);
+      }
+    }
+
+    $parts = [];
+    if ($counts['Partially paid'] > 0) {
+      $parts[] = $isPlan
+        ? ts('one Partially paid instalment', ['count' => $counts['Partially paid'], 'plural' => '%count Partially paid instalments'])
+        : ts('one Partially paid contribution', ['count' => $counts['Partially paid'], 'plural' => '%count Partially paid contributions']);
+    }
+    if ($counts['Failed'] > 0) {
+      $parts[] = $isPlan
+        ? ts('one Failed instalment', ['count' => $counts['Failed'], 'plural' => '%count Failed instalments'])
+        : ts('one Failed contribution', ['count' => $counts['Failed'], 'plural' => '%count Failed contributions']);
+    }
+    if (empty($parts)) {
+      return NULL;
+    }
+
+    $params = [1 => Wording::joinWithAnd($parts)];
+    $text = array_sum($counts) === 1
+      ? ts('%1 will not be changed. It stays for you to deal with.', $params)
+      : ts('%1 will not be changed. They stay for you to deal with.', $params);
+
+    return ucfirst($text);
   }
 
   private function describeOldPeriod(): string {

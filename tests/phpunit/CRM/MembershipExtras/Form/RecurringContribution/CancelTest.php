@@ -63,7 +63,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
 
-    $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'cancel_pending_installments' => 1], FormWrapper::SUBMITTED);
+    $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'pending_instalments' => 'cancel'], FormWrapper::SUBMITTED);
 
     $this->assertSame('Cancelled', $this->getRecurStatus($planID));
     $this->assertSame('Cancelled', $this->getMembershipStatus($membershipID));
@@ -77,7 +77,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $this->usePaymentProvider($planID);
     $this->isProcessed = FALSE;
 
-    $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'cancel_pending_installments' => 1], FormWrapper::SUBMITTED);
+    $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'pending_instalments' => 'cancel'], FormWrapper::SUBMITTED);
 
     $this->assertSame('In Progress', $this->getRecurStatus($planID));
     $this->assertNotSame('Cancelled', $this->getMembershipStatus($membershipID));
@@ -181,6 +181,28 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
 
     $this->assertSame($newEndDate, CRM_Core_DAO::getFieldValue('CRM_Member_DAO_Membership', $membershipID, 'end_date'));
     $this->assertSame('Cancelled', $this->getMembershipStatus($membershipID));
+  }
+
+  public function testInstalmentsQuestionDefaultsToCancel(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $form = $this->getForm($this->openForm($planID));
+
+    $this->assertTrue($form->elementExists('pending_instalments'));
+    $this->assertSame('cancel', $form->setDefaultValues()['pending_instalments']);
+  }
+
+  public function testLeavingTheInstalmentsOpen(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'pending_instalments' => 'leave'], FormWrapper::SUBMITTED);
+
+    $this->assertSame('Cancelled', $this->getRecurStatus($planID));
+    $this->assertSame(['Pending' => 12], $this->countContributions($planID));
+  }
+
+  public function testNoInstalmentsQuestionForADonation(): void {
+    $this->assertFalse($this->getForm($this->openForm($this->createRecurringContribution($this->createContact())))->elementExists('pending_instalments'));
   }
 
   /**

@@ -23,6 +23,7 @@
     var $reason = $form.find('input[name="cancel_reason"]');
     var $endDateOption = $form.find('input[name="end_date_option"]');
     var $endDate = $form.find('input[name="end_date"]');
+    var $instalments = $form.find('input[name="pending_instalments"]');
 
     /**
      * Reads what staff have answered so far.
@@ -31,7 +32,8 @@
       return {
         reason: $reason.length ? $reason.filter(':checked').val() : null,
         endDateOption: $endDateOption.filter(':checked').val(),
-        endDate: $endDate.val() || ''
+        endDate: $endDate.val() || '',
+        instalments: $instalments.length ? $instalments.filter(':checked').val() : null
       };
     }
 
@@ -130,9 +132,10 @@
         updateEndDateQuestion(answers, newEndDate, changes);
       }
       updateMembershipsTable(answers, newEndDate, changes);
+      $form.find('.membershipextras-cancel-leave-note').toggle(answers.instalments === 'leave');
     }
 
-    $form.on('change', 'input[name="cancel_reason"], input[name="end_date_option"], input[name="end_date"]', update);
+    $form.on('change', 'input[name="cancel_reason"], input[name="end_date_option"], input[name="end_date"], input[name="pending_instalments"]', update);
 
     // Clicking or typing in the date field selects "On another date". The
     // visible date input is added by CiviCRM after this runs.
