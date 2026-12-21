@@ -36,6 +36,38 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentSchemePlanTest extends 
     $this->assertTrue($this->isPaymentPlanMembershipRenewed($paymentPlan['id'], '-1 month -1 day', 2));
   }
 
+  /**
+   * Payment scheme renewals take their dates from the scheme, not from the
+   * next scheduled contribution date, so an empty one does not stop them.
+   */
+  public function testPlanLinkedToPaymentSchemeWithNoNextDateStillRenews() {
+    $paymentPlanMembershipOrder = new PaymentPlanMembershipOrder();
+    $paymentPlanMembershipOrder->membershipStartDate = date('Y-m-d', strtotime('-2 year -1 month'));
+    $paymentPlanMembershipOrder->paymentPlanFrequency = 'Monthly';
+    $paymentPlanMembershipOrder->paymentPlanStatus = 'Completed';
+    $paymentPlanMembershipOrder->paymentSchemeId = $this->createPaymentScheme()->id;
+    $paymentPlanMembershipOrder->lineItems[] = [
+      'entity_table' => 'civicrm_membership',
+      'price_field_id' => $this->testRollingMembershipTypePriceFieldValue['price_field_id'],
+      'price_field_value_id' => $this->testRollingMembershipTypePriceFieldValue['id'],
+      'label' => $this->testRollingMembershipType['name'],
+      'qty' => 1,
+      'unit_price' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'line_total' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'financial_type_id' => 'Member Dues',
+      'non_deductible_amount' => 0,
+    ];
+    $paymentPlan = PaymentPlanOrderFabricator::fabricate($paymentPlanMembershipOrder);
+    $this->setNextScheduledContributionDate($paymentPlan['id'], NULL);
+    $this->markCiviLog();
+
+    $paymentSchemeRenewal = new PaymentSchemePlanRenewalJob();
+    $paymentSchemeRenewal->run();
+
+    $this->assertTrue($this->isPaymentPlanMembershipRenewed($paymentPlan['id'], '-1 month -1 day', 2));
+    $this->assertStringNotContainsString($this->getSkippedRenewalWarning($paymentPlan['id']), $this->getCiviLogSinceMark());
+  }
+
   public function testWillNotRenewPaymentPlansNotLinkedToPaymentScheme() {
     $paymentPlanMembershipOrder = new PaymentPlanMembershipOrder();
     $paymentPlanMembershipOrder->membershipStartDate = date('Y-m-d', strtotime('-2 year -1 month'));
@@ -93,6 +125,43 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentSchemePlanTest extends 
 
     $this->assertEquals('2022-02-01', date('Y-m-d', strtotime($newContributionsReceiveDates[0]['receive_date'])));
     $this->assertEquals('2022-05-01', date('Y-m-d', strtotime($newContributionsReceiveDates[1]['receive_date'])));
+  }
+
+  public function testPaymentSchemePlanWithNoLiveMembershipIsReportedAsFailed() {
+    $paymentPlanMembershipOrder = new PaymentPlanMembershipOrder();
+    $paymentPlanMembershipOrder->membershipStartDate = date('Y-m-d', strtotime('-2 year -1 month'));
+    $paymentPlanMembershipOrder->paymentPlanFrequency = 'Monthly';
+    $paymentPlanMembershipOrder->paymentPlanStatus = 'Completed';
+    $paymentPlanMembershipOrder->paymentSchemeId = $this->createPaymentScheme()->id;
+    $paymentPlanMembershipOrder->lineItems[] = [
+      'entity_table' => 'civicrm_membership',
+      'price_field_id' => $this->testRollingMembershipTypePriceFieldValue['price_field_id'],
+      'price_field_value_id' => $this->testRollingMembershipTypePriceFieldValue['id'],
+      'label' => $this->testRollingMembershipType['name'],
+      'qty' => 1,
+      'unit_price' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'line_total' => $this->testRollingMembershipTypePriceFieldValue['amount'],
+      'financial_type_id' => 'Member Dues',
+      'non_deductible_amount' => 0,
+    ];
+    $paymentPlan = PaymentPlanOrderFabricator::fabricate($paymentPlanMembershipOrder);
+    $deletedMembershipID = $this->pointPaymentPlanLinesToDeletedMembership($paymentPlan['id']);
+
+    try {
+      $errorMessage = $this->runRenewalJobAndGetErrorMessage(new PaymentSchemePlanRenewalJob());
+
+      $this->assertStringContainsString("Recurring contribution ID {$paymentPlan['id']}:", (string) $errorMessage);
+      $this->assertStringContainsString("points to membership {$deletedMembershipID}, which no longer exists", (string) $errorMessage);
+      $this->assertEmpty($this->getTheNewRecurContributionIdFromCurrentOne($paymentPlan['id']));
+    }
+    finally {
+      // Claiming a queue item commits the test transaction, so this plan is
+      // not rolled back. It is switched off so it does not fail the renewal
+      // job in the tests that run after this one.
+      CRM_Core_DAO::executeQuery('UPDATE civicrm_contribution_recur SET auto_renew = 0 WHERE id = %1', [
+        1 => [$paymentPlan['id'], 'Integer'],
+      ]);
+    }
   }
 
   private function isPaymentPlanMembershipRenewed($paymentPlanId, $expectedNewEndDateOffset, $expectedInstalmentsCount) {
