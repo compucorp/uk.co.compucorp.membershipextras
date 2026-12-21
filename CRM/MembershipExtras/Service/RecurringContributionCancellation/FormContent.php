@@ -258,13 +258,15 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
    *   for a chosen date, and today's date as Y-m-d.
    */
   public function getEndDateQuestion(): ?array {
-    if (empty($this->memberships)) {
+    // Only the memberships that are cancelled now get a new end date.
+    $liveCount = count(array_filter($this->memberships, fn($membership) => !$membership['is_ended']));
+    if ($liveCount === 0) {
       return NULL;
     }
 
     $today = CRM_Utils_Time::date('Y-m-d');
     $todayLabel = ts('Today (%1)', [1 => self::formatDate($today)]);
-    if (count($this->memberships) === 1) {
+    if ($liveCount === 1) {
       return [
         'label' => ts('When should the membership end?'),
         'options' => [

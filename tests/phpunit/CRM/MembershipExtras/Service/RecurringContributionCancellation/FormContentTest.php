@@ -305,6 +305,22 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertSame('This date is in the future. The membership is still set to Cancelled today.', $question['hints']['future']);
   }
 
+  public function testEndDateQuestionCountsOnlyMembershipsNotEnded(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType('Associate Member'), $this->createMembershipType()]);
+    $cancelledID = (int) CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET status_id = {$cancelledID} WHERE id = {$this->getMembershipIDsOnPlan($planID)[0]}");
+
+    $this->assertSame('When should the membership end?', $this->getContent($planID)->getEndDateQuestion()['label']);
+  }
+
+  public function testNoEndDateQuestionWhenEveryMembershipHasEnded(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $cancelledID = (int) CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET status_id = {$cancelledID} WHERE id = {$this->getMembershipIDsOnPlan($planID)[0]}");
+
+    $this->assertNull($this->getContent($planID)->getEndDateQuestion());
+  }
+
   public function testNoEndDateQuestionForADonation(): void {
     $this->assertNull($this->getContent($this->createRecurringContribution($this->createContact()))->getEndDateQuestion());
   }
