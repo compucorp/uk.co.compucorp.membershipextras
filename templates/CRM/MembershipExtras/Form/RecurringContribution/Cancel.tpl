@@ -7,6 +7,34 @@
     </div>
   {/foreach}
   <input type="hidden" name="force_cancellation" value="1">
+  {if $memberships}
+    <div class="crm-section membershipextras-cancel-memberships">
+      <h3>{ts}Linked memberships{/ts}</h3>
+      <table class="selector row-highlight">
+        <thead>
+          <tr>
+            <th>{ts}Membership type{/ts}</th>
+            <th>{ts}Start date{/ts}</th>
+            <th>{ts}End date{/ts}</th>
+            <th>{ts}Status{/ts}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {foreach from=$memberships item=membership}
+            <tr>
+              <td>{$membership.label|escape}</td>
+              <td>{$membership.start_date_display}</td>
+              <td>{$membership.end_date_display}</td>
+              <td>{$membership.status|escape}</td>
+            </tr>
+          {/foreach}
+        </tbody>
+      </table>
+      {foreach from=$endedMembershipNotices item=notice}
+        <div class="help"><i class="crm-i fa-info-circle" aria-hidden="true"></i> {$notice|escape}</div>
+      {/foreach}
+    </div>
+  {/if}
   {if $isMembershipextrasPaymentPlan}
   <table class="form-layout-compressed">
     <tbody>

@@ -3,6 +3,7 @@
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification as Classification;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier as Classifier;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate as Mandate;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor as Processor;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Wording as Wording;
 
 /**
@@ -43,11 +44,53 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
    */
   private $submitted;
 
+  /**
+   * The memberships that the cancellation is about.
+   *
+   * @var array[]
+   */
+  private $memberships;
+
   public function __construct(Classification $classification, Mandate $mandate) {
     $this->classification = $classification;
     $this->mandate = $mandate;
     $this->unpaid = $this->getUnpaidContributions();
     $this->submitted = $this->getSubmittedContributions();
+    $this->memberships = $this->loadMemberships();
+  }
+
+  /**
+   * Gets the rows of the linked memberships table.
+   *
+   * There are none for an old period, a donation, or a plan whose lines are
+   * all removed. The form then has no membership questions either.
+   *
+   * @return array[]
+   *   Each with the membership's id, contact_id, label, status, start_date and
+   *   end_date (as Y-m-d), the same dates formatted, and is_ended for one that
+   *   is already Cancelled or Deceased and won't be changed.
+   */
+  public function getMemberships(): array {
+    return $this->memberships;
+  }
+
+  /**
+   * Gets a notice for each membership that won't be changed.
+   *
+   * @return string[]
+   */
+  public function getEndedMembershipNotices(): array {
+    $notices = [];
+    foreach ($this->memberships as $membership) {
+      if ($membership['is_ended']) {
+        $notices[] = ts('The %1 membership is already %2. It will not be changed.', [
+          1 => $membership['type'],
+          2 => $membership['status'],
+        ]);
+      }
+    }
+
+    return $notices;
   }
 
   /**
@@ -241,6 +284,43 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
 
   private function isGoCardless(): bool {
     return $this->mandate->getProvider() === 'gocardless';
+  }
+
+  private function loadMemberships(): array {
+    if (!$this->classification->hasMemberships()) {
+      return [];
+    }
+
+    $memberships = \Civi\Api4\Membership::get(FALSE)
+      ->addSelect('id', 'contact_id', 'contact_id.display_name', 'owner_membership_id', 'membership_type_id:label', 'status_id:name', 'status_id:label', 'start_date', 'end_date')
+      ->addWhere('id', 'IN', $this->classification->getMembershipIDs())
+      ->addWhere('is_test', 'IN', [TRUE, FALSE])
+      ->execute()
+      ->indexBy('id');
+
+    $rows = [];
+    foreach ($this->classification->getMembershipIDs() as $membershipID) {
+      $membership = $memberships[$membershipID] ?? NULL;
+      if ($membership === NULL) {
+        continue;
+      }
+
+      $type = $membership['membership_type_id:label'];
+      $rows[] = [
+        'id' => $membershipID,
+        'contact_id' => (int) $membership['contact_id'],
+        'type' => $type,
+        'label' => empty($membership['owner_membership_id']) ? $type : ts('%1 (%2, inherited)', [1 => $type, 2 => $membership['contact_id.display_name']]),
+        'status' => $membership['status_id:label'],
+        'is_ended' => in_array($membership['status_id:name'], Processor::ENDED_STATUSES, TRUE),
+        'start_date' => (string) $membership['start_date'],
+        'end_date' => (string) $membership['end_date'],
+        'start_date_display' => self::formatDate($membership['start_date']),
+        'end_date_display' => self::formatDate($membership['end_date']),
+      ];
+    }
+
+    return $rows;
   }
 
   private function getUnpaidContributions(): array {

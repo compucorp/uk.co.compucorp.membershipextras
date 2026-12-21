@@ -82,6 +82,8 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
     $this->classification = Classifier::classify($this->id);
     $this->content = new FormContent($this->classification, new Mandate($this->classification));
     $this->assign('messages', array_merge([$this->content->getOpeningMessage()], $this->content->getNotices()));
+    $this->assign('memberships', $this->content->getMemberships());
+    $this->assign('endedMembershipNotices', $this->content->getEndedMembershipNotices());
   }
 
   /**

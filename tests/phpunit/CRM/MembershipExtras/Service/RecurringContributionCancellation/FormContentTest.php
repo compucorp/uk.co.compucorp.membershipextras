@@ -196,6 +196,59 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertSame([], $this->getContent($planID)->getNotices());
   }
 
+  public function testMembershipRows(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET start_date = '2026-01-01', end_date = '2026-12-31' WHERE id = {$membershipID}");
+
+    $rows = $this->getContent($planID)->getMemberships();
+
+    $this->assertCount(1, $rows);
+    $this->assertSame('Gold Member', $rows[0]['label']);
+    $this->assertSame('2026-01-01', $rows[0]['start_date']);
+    $this->assertSame('2026-12-31', $rows[0]['end_date']);
+    $this->assertSame(FormContent::formatDate('2026-12-31'), $rows[0]['end_date_display']);
+    $this->assertFalse($rows[0]['is_ended']);
+  }
+
+  public function testInheritedMembershipNamesItsContact(): void {
+    [$planID, , $inheritedID] = $this->createPlanWithInheritedMembership();
+
+    $rows = array_column($this->getContent($planID)->getMemberships(), 'label', 'id');
+
+    $this->assertSame(['Corporate Member', 'Corporate Member (Tom Smith, inherited)'], array_values($rows));
+    $this->assertArrayHasKey($inheritedID, $rows);
+  }
+
+  /**
+   * @dataProvider provideEndedStatuses
+   */
+  public function testEndedMembershipIsNoted(string $status): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType('Associate Member'), $this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    $statusID = (int) CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', $status);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET status_id = {$statusID} WHERE id = {$membershipID}");
+
+    $content = $this->getContent($planID);
+
+    $this->assertSame([TRUE, FALSE], array_column($content->getMemberships(), 'is_ended'));
+    $this->assertSame(["The Associate Member membership is already {$status}. It will not be changed."], $content->getEndedMembershipNotices());
+  }
+
+  public function provideEndedStatuses(): array {
+    return [['Cancelled'], ['Deceased']];
+  }
+
+  public function testNoMembershipRowsForAnOldPeriod(): void {
+    [$oldPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+
+    $this->assertSame([], $this->getContent($oldPlanID)->getMemberships());
+  }
+
+  public function testNoMembershipRowsForADonation(): void {
+    $this->assertSame([], $this->getContent($this->createRecurringContribution($this->createContact()))->getMemberships());
+  }
+
   private function useMandate(string $provider, array $usedBy): void {
     $this->usage = ['provider' => $provider, 'has_mandate' => TRUE, 'used_by' => $usedBy];
   }
