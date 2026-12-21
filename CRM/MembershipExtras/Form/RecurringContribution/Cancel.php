@@ -1,5 +1,8 @@
 <?php
 
+use CRM_MembershipExtras_Helper_RecurringContributionHelper as RecurringContributionHelper;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier as Classifier;
+
 /**
  * QuickForm used to cancel memberships.
  */
@@ -39,15 +42,25 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
    * @inheritdoc
    */
   public function preProcess() {
-    $this->id = CRM_Utils_Request::retrieve('crid', 'Positive', $this);
+    $this->id = CRM_Utils_Request::retrieve('crid', 'Positive', $this, TRUE);
     $this->contactID = CRM_Utils_Request::retrieve('cid', 'Positive', $this);
 
     $this->recurContribution = \Civi\Api4\ContributionRecur::get(FALSE)
-      ->addSelect('payment_processor_id', 'payment_processor_id:name', 'custom.*')
+      ->addSelect('payment_processor_id', 'payment_processor_id:name', 'contribution_status_id:label', 'custom.*')
       ->addWhere('id', '=', $this->id)
-      ->addOrderBy('id', 'DESC')
+      ->addWhere('is_test', 'IN', [TRUE, FALSE])
       ->execute()
       ->first();
+    if (empty($this->recurContribution)) {
+      CRM_Core_Error::statusBounce(ts('Recurring contribution #%1 was not found.', [1 => $this->id]));
+    }
+    // The Cancel link is not offered for these, but the address can be typed.
+    if (!RecurringContributionHelper::filterActive([$this->id])) {
+      CRM_Core_Error::statusBounce(ts('Recurring contribution #%1 is %2, so it cannot be cancelled.', [
+        1 => $this->id,
+        2 => $this->recurContribution['contribution_status_id:label'],
+      ]));
+    }
 
     // These two payment processors are special case given they are both are not external payment processors.
     $this->isOfflinePaymentProcessor = in_array($this->recurContribution['payment_processor_id:name'], ['Offline Recurring Contribution', 'Direct Debit']);
@@ -63,7 +76,12 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
    * @inheritdoc
    */
   public function buildQuickForm() {
-    CRM_Utils_System::setTitle(ts('Payment Plan Settings'));
+    if (Classifier::classify($this->id)->isPaymentPlan()) {
+      $this->setTitle(ts('Cancel Payment Plan #%1', [1 => $this->id]));
+    }
+    else {
+      $this->setTitle(ts('Cancel Recurring Contribution #%1', [1 => $this->id]));
+    }
 
     if ($this->isMembershipextrasPaymentPlan) {
       $this->add(
