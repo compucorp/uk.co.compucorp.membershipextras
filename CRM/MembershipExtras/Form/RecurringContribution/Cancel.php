@@ -4,6 +4,7 @@ use CRM_MembershipExtras_Helper_RecurringContributionHelper as RecurringContribu
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Answers as Answers;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationException as CancellationException;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier as Classifier;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent as FormContent;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate as Mandate;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor as Processor;
 
@@ -33,9 +34,16 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
   private $contactID;
 
   /**
-   * @var bool
+   * What kind of recurring contribution it is, and what hangs on it.
+   *
+   * @var \CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification
    */
-  private $isOfflinePaymentProcessor;
+  private $classification;
+
+  /**
+   * @var \CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
+   */
+  private $content;
 
   /**
    * @var bool
@@ -66,21 +74,21 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
       ]));
     }
 
-    // These two payment processors are special case given they are both are not external payment processors.
-    $this->isOfflinePaymentProcessor = in_array($this->recurContribution['payment_processor_id:name'], ['Offline Recurring Contribution', 'Direct Debit']);
-    $this->assign('isOfflinePaymentProcessor', $this->isOfflinePaymentProcessor);
-
     // If the is_active field is not set, it means this recurring contribution was not created using Membershipextras
     // and might have been created using different method such as using Contribution Pages.
     $this->isMembershipextrasPaymentPlan = $this->recurContribution['payment_plan_extra_attributes.is_active'] !== NULL;
     $this->assign('isMembershipextrasPaymentPlan', $this->isMembershipextrasPaymentPlan);
+
+    $this->classification = Classifier::classify($this->id);
+    $this->content = new FormContent($this->classification, new Mandate($this->classification));
+    $this->assign('messages', array_merge([$this->content->getOpeningMessage()], $this->content->getNotices()));
   }
 
   /**
    * @inheritdoc
    */
   public function buildQuickForm() {
-    if (Classifier::classify($this->id)->isPaymentPlan()) {
+    if ($this->classification->isPaymentPlan()) {
       $this->setTitle(ts('Cancel Payment Plan #%1', [1 => $this->id]));
     }
     else {

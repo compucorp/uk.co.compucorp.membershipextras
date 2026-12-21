@@ -1,0 +1,286 @@
+<?php
+
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification as Classification;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier as Classifier;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate as Mandate;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Wording as Wording;
+
+/**
+ * What the cancel form tells staff before they confirm.
+ *
+ * Every text is made here with ts(), for every answer staff can give, so that
+ * it is written once. The form's script only picks which ones to show.
+ */
+class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent {
+
+  public const WARNING = 'warning';
+
+  public const INFO = 'info';
+
+  /**
+   * @var \CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification
+   */
+  private $classification;
+
+  /**
+   * @var \CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate
+   */
+  private $mandate;
+
+  /**
+   * The contributions not paid in full yet, of everything that is cancelled.
+   *
+   * @var array[]
+   *   Keyed by recurring contribution ID, then by status name.
+   */
+  private $unpaid;
+
+  /**
+   * The contributions already sent for collection.
+   *
+   * @var array[]
+   *   Keyed by recurring contribution ID.
+   */
+  private $submitted;
+
+  public function __construct(Classification $classification, Mandate $mandate) {
+    $this->classification = $classification;
+    $this->mandate = $mandate;
+    $this->unpaid = $this->getUnpaidContributions();
+    $this->submitted = $this->getSubmittedContributions();
+  }
+
+  /**
+   * Gets the message that the form opens with. There is always one.
+   *
+   * @return array
+   *   With a type (WARNING or INFO) and a text.
+   */
+  public function getOpeningMessage(): array {
+    if ($this->classification->isOldPeriod()) {
+      return ['type' => self::INFO, 'lead' => NULL, 'text' => $this->describeOldPeriod()];
+    }
+
+    return ['type' => self::WARNING, 'lead' => NULL, 'text' => $this->describeCancellation()];
+  }
+
+  /**
+   * Gets the notices shown under the opening message, in order.
+   *
+   * @return array[]
+   *   Each with a type (WARNING or INFO), a lead in bold or NULL, and a text.
+   */
+  public function getNotices(): array {
+    $notices = [];
+    foreach ($this->classification->getEarlierOpenPlanIDs() as $planID) {
+      $notices[] = ['type' => self::WARNING, 'lead' => ts('Earlier period still open:'), 'text' => $this->describeEarlierPlan($planID)];
+      $submitted = $this->describeSubmitted($planID);
+      if ($submitted) {
+        $notices[] = ['type' => self::WARNING, 'lead' => ts('Already submitted on plan #%1:', [1 => $planID]), 'text' => $submitted];
+      }
+    }
+
+    if ($this->mandate->getOutcome() === Mandate::OUTCOME_KEPT) {
+      $notices[] = ['type' => self::INFO, 'lead' => ts('Mandate kept:'), 'text' => $this->describeSharedMandate()];
+    }
+
+    $submitted = $this->describeSubmitted($this->classification->getRecurID());
+    if ($submitted) {
+      $notices[] = ['type' => self::WARNING, 'lead' => ts('Already submitted:'), 'text' => $submitted];
+    }
+
+    return $notices;
+  }
+
+  private function describeOldPeriod(): string {
+    $params = [1 => $this->classification->getCurrentPlanID()];
+    if ($this->mandate->getOutcome() === Mandate::OUTCOME_NONE) {
+      return ts('This is a previous period of the plan. The memberships are now paid through plan #%1, which is not affected. Only this period is cancelled. This cannot be undone.', $params);
+    }
+    if ($this->isGoCardless()) {
+      return ts('This is a previous period of the plan. The memberships are now paid through plan #%1, which is not affected. Only this period is cancelled, and GoCardless is not contacted. This cannot be undone.', $params);
+    }
+
+    return ts('This is a previous period of the plan. The memberships are now paid through plan #%1, which is not affected. Only this period is cancelled, and the mandate is not changed. This cannot be undone.', $params);
+  }
+
+  /**
+   * Says what cancelling does, for the latest period or anything not a plan.
+   */
+  private function describeCancellation(): string {
+    $isPlan = $this->classification->isPaymentPlan();
+    $outcome = $this->mandate->getOutcome();
+
+    if ($outcome === Mandate::OUTCOME_NONE) {
+      return $isPlan
+        ? ts('Cancelling this payment plan sets it to Cancelled. Nothing is sent to a payment provider. This cannot be undone: a cancelled payment plan cannot be reopened.')
+        : ts('Cancelling this recurring contribution sets it to Cancelled. Nothing is sent to a payment provider. This cannot be undone: a cancelled recurring contribution cannot be reopened.');
+    }
+
+    if ($this->isGoCardless()) {
+      if ($outcome === Mandate::OUTCOME_CANCELLED) {
+        return $isPlan
+          ? ts('Cancelling this payment plan sets it to Cancelled and cancels the Direct Debit mandate with GoCardless. This cannot be undone: a cancelled payment plan cannot be reopened, and the mandate cannot be reinstated from here.')
+          : ts('Cancelling this recurring contribution sets it to Cancelled and cancels the Direct Debit mandate with GoCardless. This cannot be undone: a cancelled recurring contribution cannot be reopened, and the mandate cannot be reinstated from here.');
+      }
+      if ($this->mandate->hasSubscription()) {
+        return $isPlan
+          ? ts('Cancelling this payment plan sets it to Cancelled and stops its GoCardless subscription. The Direct Debit mandate stays active. This cannot be undone: a cancelled payment plan cannot be reopened.')
+          : ts('Cancelling this recurring contribution sets it to Cancelled and stops its GoCardless subscription. The Direct Debit mandate stays active. This cannot be undone: a cancelled recurring contribution cannot be reopened.');
+      }
+
+      return $isPlan
+        ? ts('Cancelling this payment plan sets it to Cancelled. The Direct Debit mandate stays active with GoCardless. This cannot be undone: a cancelled payment plan cannot be reopened.')
+        : ts('Cancelling this recurring contribution sets it to Cancelled. The Direct Debit mandate stays active with GoCardless. This cannot be undone: a cancelled recurring contribution cannot be reopened.');
+    }
+
+    if ($outcome === Mandate::OUTCOME_CANCELLED) {
+      return $isPlan
+        ? ts('Cancelling this payment plan sets it to Cancelled. Its instalments will no longer appear in the Direct Debit batch screen. The mandate is set to 0C, so that it goes to the bank in the next cancellations batch. Any instalment already added to a batch will still be collected. This cannot be undone: a cancelled payment plan cannot be reopened.')
+        : ts('Cancelling this recurring contribution sets it to Cancelled. Its contributions will no longer appear in the Direct Debit batch screen. The mandate is set to 0C, so that it goes to the bank in the next cancellations batch. Any contribution already added to a batch will still be collected. This cannot be undone: a cancelled recurring contribution cannot be reopened.');
+    }
+
+    return $isPlan
+      ? ts('Cancelling this payment plan sets it to Cancelled. Its instalments will no longer appear in the Direct Debit batch screen. The mandate stays active. Any instalment already added to a batch will still be collected. This cannot be undone: a cancelled payment plan cannot be reopened.')
+      : ts('Cancelling this recurring contribution sets it to Cancelled. Its contributions will no longer appear in the Direct Debit batch screen. The mandate stays active. Any contribution already added to a batch will still be collected. This cannot be undone: a cancelled recurring contribution cannot be reopened.');
+  }
+
+  private function describeEarlierPlan(int $planID): string {
+    $count = count($this->unpaid[$planID]['Pending'] ?? []);
+    if ($count === 0) {
+      return ts('plan #%1 has no unpaid instalments. It will be cancelled too.', [1 => $planID]);
+    }
+
+    return ts('plan #%1 has one unpaid instalment. It will be cancelled too.', [
+      1 => $planID,
+      'count' => $count,
+      'plural' => 'plan #%1 has %count unpaid instalments. It will be cancelled too.',
+    ]);
+  }
+
+  /**
+   * Names what was sent to GoCardless and may still be collected.
+   *
+   * Only GoCardless collects on its own. Manual Direct Debit says this in its
+   * opening message instead.
+   */
+  private function describeSubmitted(int $recurID): ?string {
+    $contributions = $this->submitted[$recurID] ?? [];
+    if (!$this->isGoCardless() || empty($contributions)) {
+      return NULL;
+    }
+
+    $first = $contributions[0];
+    $params = [
+      1 => CRM_Utils_Money::format($first['total_amount'], $first['currency']),
+      2 => self::formatDate($first['receive_date']),
+      3 => implode(', ', array_map(fn($contribution) => ts('%1 due %2', [
+        1 => CRM_Utils_Money::format($contribution['total_amount'], $contribution['currency']),
+        2 => self::formatDate($contribution['receive_date']),
+      ]), $contributions)),
+      'count' => count($contributions),
+    ];
+    if ($recurID !== $this->classification->getRecurID() || $this->classification->isPaymentPlan()) {
+      return ts('one instalment (%1, due %2) has been sent to GoCardless and may still be collected.', $params + [
+        'plural' => '%count instalments have been sent to GoCardless and may still be collected (%3).',
+      ]);
+    }
+
+    return ts('one contribution (%1, due %2) has been sent to GoCardless and may still be collected.', $params + [
+      'plural' => '%count contributions have been sent to GoCardless and may still be collected (%3).',
+    ]);
+  }
+
+  /**
+   * Names what else is paid with the mandate, and so keeps it active.
+   */
+  private function describeSharedMandate(): string {
+    $sharedWith = $this->mandate->getSharedWith();
+    $recurringContributions = \Civi\Api4\ContributionRecur::get(FALSE)
+      ->addSelect('id', 'contact_id.display_name', 'frequency_unit', 'frequency_interval')
+      ->addWhere('id', 'IN', $sharedWith)
+      ->addWhere('is_test', 'IN', [TRUE, FALSE])
+      ->execute()
+      ->indexBy('id');
+    $names = Wording::joinWithAnd(array_values(array_unique(array_column((array) $recurringContributions, 'contact_id.display_name'))));
+
+    if (count($sharedWith) > 1) {
+      return ts('%1 also pays %2 on this mandate, so the mandate stays active and they keep collecting.', [
+        1 => $names,
+        2 => Wording::listRecurringContributions($sharedWith),
+      ]);
+    }
+
+    $other = $recurringContributions[$sharedWith[0]];
+    $params = [1 => $names, 2 => $other['id']];
+    switch (Classifier::classify($other['id'])->getType()) {
+      case Classification::OTHER:
+        if ((int) $other['frequency_interval'] === 1 && $other['frequency_unit'] === 'month') {
+          return ts('%1 also gives a monthly donation (#%2) on this mandate, so the mandate stays active and the donation keeps collecting.', $params);
+        }
+        if ((int) $other['frequency_interval'] === 1 && $other['frequency_unit'] === 'year') {
+          return ts('%1 also gives a yearly donation (#%2) on this mandate, so the mandate stays active and the donation keeps collecting.', $params);
+        }
+
+        return ts('%1 also gives a donation (#%2) on this mandate, so the mandate stays active and the donation keeps collecting.', $params);
+
+      case Classification::WITH_MEMBERSHIP:
+        return ts('%1 also pays recurring contribution #%2 on this mandate, so the mandate stays active and that recurring contribution keeps collecting.', $params);
+
+      default:
+        return ts('%1 also pays payment plan #%2 on this mandate, so the mandate stays active and that plan keeps collecting.', $params);
+    }
+  }
+
+  /**
+   * Formats a date the way CiviCRM shows dates, without a time.
+   */
+  public static function formatDate(?string $date): string {
+    return empty($date) ? '' : CRM_Utils_Date::customFormat(substr($date, 0, 10), CRM_Core_Config::singleton()->dateformatFull);
+  }
+
+  private function isGoCardless(): bool {
+    return $this->mandate->getProvider() === 'gocardless';
+  }
+
+  private function getUnpaidContributions(): array {
+    $contributions = \Civi\Api4\Contribution::get(FALSE)
+      ->addSelect('id', 'contribution_recur_id', 'total_amount', 'currency', 'receive_date', 'contribution_status_id:name')
+      ->addWhere('contribution_recur_id', 'IN', $this->classification->getRecurIDsToCancel())
+      ->addWhere('contribution_status_id:name', 'IN', ['Pending', 'Partially paid', 'Failed'])
+      ->addWhere('is_test', 'IN', [TRUE, FALSE])
+      ->addOrderBy('receive_date')
+      ->addOrderBy('id')
+      ->execute();
+
+    $unpaid = [];
+    foreach ($contributions as $contribution) {
+      $unpaid[$contribution['contribution_recur_id']][$contribution['contribution_status_id:name']][] = $contribution;
+    }
+
+    return $unpaid;
+  }
+
+  private function getSubmittedContributions(): array {
+    $ids = array_merge([], ...array_values($this->mandate->getSubmittedContributionIDs()));
+    if (empty($ids)) {
+      return [];
+    }
+
+    $contributions = \Civi\Api4\Contribution::get(FALSE)
+      ->addSelect('id', 'contribution_recur_id', 'total_amount', 'currency', 'receive_date')
+      ->addWhere('id', 'IN', $ids)
+      ->addWhere('is_test', 'IN', [TRUE, FALSE])
+      ->addOrderBy('receive_date')
+      ->addOrderBy('id')
+      ->execute();
+
+    $submitted = [];
+    foreach ($contributions as $contribution) {
+      $submitted[$contribution['contribution_recur_id']][] = $contribution;
+    }
+
+    return $submitted;
+  }
+
+}

@@ -1,0 +1,257 @@
+<?php
+
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier as Classifier;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent as FormContent;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate as Mandate;
+
+/**
+ * The messages on the cancel form, from the grid in the spec (RCC-002.1).
+ *
+ * @group headless
+ */
+class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContentTest extends BaseHeadlessTest implements \Civi\Test\HookInterface {
+
+  use CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationTestTrait;
+
+  /**
+   * What the extension of the payment processor says about the mandate.
+   *
+   * @var array
+   */
+  private $usage = [];
+
+  public function hook_membershipextras_recurContributionMandateUsage($recurContribution, &$usage) {
+    $usage = $this->usage + $usage;
+  }
+
+  public function testGoCardlessMandateThatNothingElseUses(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->useMandate('gocardless', [$planID]);
+
+    $content = $this->getContent($planID);
+
+    $this->assertSame(FormContent::WARNING, $content->getOpeningMessage()['type']);
+    $this->assertSame('Cancelling this payment plan sets it to Cancelled and cancels the Direct Debit mandate with GoCardless. This cannot be undone: a cancelled payment plan cannot be reopened, and the mandate cannot be reinstated from here.', $content->getOpeningMessage()['text']);
+    $this->assertSame([], $content->getNotices());
+  }
+
+  public function testGoCardlessMandateThatADonationAlsoUses(): void {
+    $contactID = $this->createContact();
+    $planID = $this->createPlan($contactID, [$this->createMembershipType()]);
+    $donationID = $this->createRecurringContribution($contactID);
+    $this->useMandate('gocardless', [$planID, $donationID]);
+
+    $content = $this->getContent($planID);
+
+    $this->assertSame('Cancelling this payment plan sets it to Cancelled. The Direct Debit mandate stays active with GoCardless. This cannot be undone: a cancelled payment plan cannot be reopened.', $content->getOpeningMessage()['text']);
+    $this->assertSame([[
+      'type' => FormContent::INFO,
+      'lead' => 'Mandate kept:',
+      'text' => "Jane Smith also gives a monthly donation (#{$donationID}) on this mandate, so the mandate stays active and the donation keeps collecting.",
+    ],
+    ], $content->getNotices());
+  }
+
+  public function testDonationWithASubscriptionOnASharedMandate(): void {
+    $contactID = $this->createContact();
+    $planID = $this->createPlan($contactID, [$this->createMembershipType()]);
+    $donationID = $this->createRecurringContribution($contactID);
+    $this->useMandate('gocardless', [$planID, $donationID]);
+    $this->usage['has_subscription'] = TRUE;
+
+    $content = $this->getContent($donationID);
+
+    $this->assertSame('Cancelling this recurring contribution sets it to Cancelled and stops its GoCardless subscription. The Direct Debit mandate stays active. This cannot be undone: a cancelled recurring contribution cannot be reopened.', $content->getOpeningMessage()['text']);
+    $this->assertSame("Jane Smith also pays payment plan #{$planID} on this mandate, so the mandate stays active and that plan keeps collecting.", $content->getNotices()[0]['text']);
+  }
+
+  public function testManualDirectDebitMandateThatNothingElseUses(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->useMandate('manual_direct_debit', [$planID]);
+
+    $this->assertSame('Cancelling this payment plan sets it to Cancelled. Its instalments will no longer appear in the Direct Debit batch screen. The mandate is set to 0C, so that it goes to the bank in the next cancellations batch. Any instalment already added to a batch will still be collected. This cannot be undone: a cancelled payment plan cannot be reopened.', $this->getContent($planID)->getOpeningMessage()['text']);
+  }
+
+  public function testManualDirectDebitMandateThatAnotherPlanUses(): void {
+    $contactID = $this->createContact();
+    $planID = $this->createPlan($contactID, [$this->createMembershipType()]);
+    $otherPlanID = $this->createPlan($contactID, [$this->createMembershipType('Silver Member')]);
+    $this->useMandate('manual_direct_debit', [$planID, $otherPlanID]);
+
+    $content = $this->getContent($planID);
+
+    $this->assertSame('Cancelling this payment plan sets it to Cancelled. Its instalments will no longer appear in the Direct Debit batch screen. The mandate stays active. Any instalment already added to a batch will still be collected. This cannot be undone: a cancelled payment plan cannot be reopened.', $content->getOpeningMessage()['text']);
+    $this->assertSame("Jane Smith also pays payment plan #{$otherPlanID} on this mandate, so the mandate stays active and that plan keeps collecting.", $content->getNotices()[0]['text']);
+  }
+
+  public function testNoMandate(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $message = $this->getContent($planID)->getOpeningMessage()['text'];
+
+    $this->assertSame('Cancelling this payment plan sets it to Cancelled. Nothing is sent to a payment provider. This cannot be undone: a cancelled payment plan cannot be reopened.', $message);
+    $this->assertStringNotContainsString('mandate', $message);
+  }
+
+  public function testDonationSaysRecurringContribution(): void {
+    $donationID = $this->createRecurringContribution($this->createContact());
+
+    $this->assertSame('Cancelling this recurring contribution sets it to Cancelled. Nothing is sent to a payment provider. This cannot be undone: a cancelled recurring contribution cannot be reopened.', $this->getContent($donationID)->getOpeningMessage()['text']);
+  }
+
+  /**
+   * @dataProvider provideOldPeriodBanners
+   */
+  public function testOldPeriodBanner(?string $provider, string $expected): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    if ($provider) {
+      $this->useMandate($provider, [$oldPlanID, $newPlanID]);
+    }
+
+    $content = $this->getContent($oldPlanID);
+
+    $this->assertSame(['type' => FormContent::INFO, 'lead' => NULL, 'text' => str_replace('{new}', $newPlanID, $expected)], $content->getOpeningMessage());
+    $this->assertSame([], $content->getNotices(), 'A previous plan never changes the mandate');
+  }
+
+  public function provideOldPeriodBanners(): array {
+    $start = 'This is a previous period of the plan. The memberships are now paid through plan #{new}, which is not affected. Only this period is cancelled';
+
+    return [
+      'GoCardless' => ['gocardless', $start . ', and GoCardless is not contacted. This cannot be undone.'],
+      'Manual Direct Debit' => ['manual_direct_debit', $start . ', and the mandate is not changed. This cannot be undone.'],
+      'Offline' => [NULL, $start . '. This cannot be undone.'],
+    ];
+  }
+
+  public function testEarlierPeriodStillOpen(): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->keepPending($oldPlanID, 1);
+
+    $this->assertSame([[
+      'type' => FormContent::WARNING,
+      'lead' => 'Earlier period still open:',
+      'text' => "plan #{$oldPlanID} has one unpaid instalment. It will be cancelled too.",
+    ],
+    ], $this->getContent($newPlanID)->getNotices());
+  }
+
+  public function testEarlierPeriodWithSeveralUnpaidInstalments(): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->keepPending($oldPlanID, 3);
+
+    $this->assertSame("plan #{$oldPlanID} has 3 unpaid instalments. It will be cancelled too.", $this->getContent($newPlanID)->getNotices()[0]['text']);
+  }
+
+  public function testNoEarlierPeriodOpen(): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->setPlanStatus($oldPlanID, 'Completed');
+
+    $this->assertSame([], $this->getContent($newPlanID)->getNotices());
+  }
+
+  public function testInstalmentsAlreadySubmitted(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->useMandate('gocardless', [$planID]);
+    $this->usage['submitted'] = [$planID => $this->getPendingIDs($planID, 2)];
+    $dates = $this->setDueDates($planID, ['2026-12-01', '2027-01-01']);
+
+    $notice = $this->getContent($planID)->getNotices()[0];
+
+    $this->assertSame('Already submitted:', $notice['lead']);
+    $amount = CRM_Utils_Money::format(10);
+    $this->assertSame("2 instalments have been sent to GoCardless and may still be collected ({$amount} due {$dates[0]}, {$amount} due {$dates[1]}).", $notice['text']);
+  }
+
+  public function testOldPeriodWithAnInstalmentAlreadySubmitted(): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->useMandate('gocardless', [$oldPlanID, $newPlanID]);
+    $this->usage['submitted'] = [$oldPlanID => $this->getPendingIDs($oldPlanID, 1)];
+    $dates = $this->setDueDates($oldPlanID, ['2026-11-01']);
+    $amount = CRM_Utils_Money::format(10);
+
+    $this->assertSame([[
+      'type' => FormContent::WARNING,
+      'lead' => 'Already submitted:',
+      'text' => "one instalment ({$amount}, due {$dates[0]}) has been sent to GoCardless and may still be collected.",
+    ],
+    ], $this->getContent($oldPlanID)->getNotices());
+  }
+
+  public function testEarlierPeriodWithAnInstalmentAlreadySubmitted(): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->useMandate('gocardless', [$oldPlanID, $newPlanID]);
+    $this->usage['submitted'] = [$oldPlanID => $this->getPendingIDs($oldPlanID, 1)];
+
+    $notices = $this->getContent($newPlanID)->getNotices();
+
+    $this->assertSame(['Earlier period still open:', "Already submitted on plan #{$oldPlanID}:"], array_column($notices, 'lead'));
+  }
+
+  public function testManualDirectDebitHasNoSubmittedNotice(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->useMandate('manual_direct_debit', [$planID]);
+    $this->usage['submitted'] = [$planID => $this->getPendingIDs($planID, 1)];
+
+    $this->assertSame([], $this->getContent($planID)->getNotices());
+  }
+
+  private function useMandate(string $provider, array $usedBy): void {
+    $this->usage = ['provider' => $provider, 'has_mandate' => TRUE, 'used_by' => $usedBy];
+  }
+
+  private function getContent(int $recurID): FormContent {
+    $classification = Classifier::classify($recurID);
+
+    return new FormContent($classification, new Mandate($classification));
+  }
+
+  /**
+   * @return int[]
+   */
+  private function getPendingIDs(int $recurID, int $limit): array {
+    return array_slice($this->getContributionIDs($recurID, 'Pending'), 0, $limit);
+  }
+
+  /**
+   * @return int[]
+   */
+  private function getContributionIDs(int $recurID, string $status): array {
+    return array_map('intval', (array) \Civi\Api4\Contribution::get(FALSE)
+      ->addSelect('id')
+      ->addWhere('contribution_recur_id', '=', $recurID)
+      ->addWhere('contribution_status_id:name', '=', $status)
+      ->addOrderBy('id')
+      ->execute()
+      ->column('id'));
+  }
+
+  /**
+   * Leaves the first few instalments Pending, and marks the rest paid.
+   */
+  private function keepPending(int $recurID, int $count): void {
+    foreach (array_slice($this->getContributionIDs($recurID, 'Pending'), $count) as $id) {
+      $this->setContributionStatus($id, 'Completed');
+    }
+  }
+
+  private function setContributionStatus(int $contributionID, string $status): void {
+    $statusID = (int) CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $status);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution SET contribution_status_id = {$statusID} WHERE id = {$contributionID}");
+  }
+
+  /**
+   * Gives the first instalments these due dates.
+   *
+   * @return string[]
+   *   The dates as the form shows them.
+   */
+  private function setDueDates(int $recurID, array $dates): array {
+    foreach ($this->getPendingIDs($recurID, count($dates)) as $i => $id) {
+      CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution SET receive_date = '{$dates[$i]}' WHERE id = {$id}");
+    }
+
+    return array_map([FormContent::class, 'formatDate'], $dates);
+  }
+
+}
