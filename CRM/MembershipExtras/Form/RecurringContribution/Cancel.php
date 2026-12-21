@@ -1,7 +1,11 @@
 <?php
 
 use CRM_MembershipExtras_Helper_RecurringContributionHelper as RecurringContributionHelper;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Answers as Answers;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationException as CancellationException;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier as Classifier;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate as Mandate;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor as Processor;
 
 /**
  * QuickForm used to cancel memberships.
@@ -115,96 +119,34 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
   }
 
   /**
-   * @@inheritdoc
+   * Cancels it with the answers given.
+   *
+   * Everything is worked out again here, because the records can have changed
+   * since the form was opened.
    */
   public function postProcess() {
-    $submittedValues = $this->controller->exportValues($this->_name);
-
-    if (!$this->isOfflinePaymentProcessor) {
-      $isProcessedExternallySuccessfully = $this->invokePreRecurContributionCancellationHook();
-      if ($isProcessedExternallySuccessfully === FALSE) {
-        CRM_Core_Session::setStatus(ts('An error occurred while trying to cancel this recurring contribution.'), ts('Cancellation Failed'), 'error');
-        return;
-      }
-    }
-
-    $transaction = new CRM_Core_Transaction();
-    try {
-      if (!empty($submittedValues['cancel_memberships'])) {
-        $this->cancelMemberships();
-      }
-
-      if (!empty($submittedValues['cancel_pending_installments'])) {
-        $this->cancelPendingInstallments();
-      }
-
-      $this->cancelRecurringContribution();
-
-      $transaction->commit();
-    }
-    catch (Exception $e) {
-      $transaction->rollback();
-      CRM_Core_Session::setStatus(ts('An error occurred while trying to cancel this recurring contribution: ') . ':' . $e->getMessage(), ts('Cancellation Failed'), 'error');
-    }
-  }
-
-  private function invokePreRecurContributionCancellationHook() {
-    $nullObject = CRM_Utils_Hook::$_nullObject;
-    $isProcessedExternallySuccessfully = FALSE;
-    CRM_Utils_Hook::singleton()->invoke(
-      ['recurContribution', 'isMembershipextrasPaymentPlan', 'isProcessedExternallySuccessfully'],
-      $this->recurContribution, $this->isMembershipextrasPaymentPlan, $isProcessedExternallySuccessfully,
-      $nullObject, $nullObject, $nullObject,
-      'membershipextras_preRecurContributionCancellation'
+    $values = $this->controller->exportValues($this->_name);
+    $classification = Classifier::classify($this->id);
+    $answers = new Answers(
+      !$this->isMembershipextrasPaymentPlan || !empty($values['cancel_memberships']) ? Answers::REASON_LEAVING : Answers::REASON_PAY_ANOTHER_WAY,
+      Answers::END_DATE_KEEP,
+      NULL,
+      !empty($values['cancel_pending_installments']) ? Answers::INSTALMENTS_CANCEL : Answers::INSTALMENTS_LEAVE
     );
 
-    return $isProcessedExternallySuccessfully;
-  }
+    try {
+      (new Processor($classification, new Mandate($classification), $answers))->process();
+    }
+    catch (CancellationException $e) {
+      $message = $e->isStoppedByProvider()
+        ? ts('The payment provider has stopped collecting, but nothing else was changed: %1 Cancel it again to finish.', [1 => $e->getMessage()])
+        : ts('Nothing was changed: %1', [1 => $e->getMessage()]);
+      CRM_Core_Session::setStatus($message, ts('Cancellation Failed'), 'error');
+      return;
+    }
 
-  /**
-   * Cancels memberships being payed for with the current recurring
-   * contribution.
-   */
-  private function cancelMemberships() {
-    civicrm_api3('MembershipPayment', 'get', [
-      'sequential' => 1,
-      'contribution_id.contribution_recur_id.id' => $this->id,
-      'options' => ['limit' => 0],
-      'api.Membership.create' => [
-        'id' => '$value.membership_id',
-        'is_override' => 1,
-        'status_override_end_date' => '',
-        'status_id' => 'Cancelled',
-      ],
-    ]);
-  }
-
-  /**
-   * Cancels pending contributions associated to current recurring contribution.
-   */
-  private function cancelPendingInstallments() {
-    civicrm_api3('Contribution', 'get', [
-      'sequential' => 1,
-      'contribution_recur_id' => $this->id,
-      'contact_id' => $this->contactId,
-      'contribution_status_id' => 'Pending',
-      'options' => ['limit' => 0],
-      'api.Contribution.create' => [
-        'id' => '$value.id',
-        'contribution_status_id' => 'Cancelled',
-        'cancel_date' => date('Y-m-d H:i:s'),
-        'cancel_reason' => 'Cancelled because related recurring contribution was cancelled.',
-      ],
-    ]);
-  }
-
-  /**
-   * Cancels current recurring contribution.
-   */
-  private function cancelRecurringContribution() {
-    civicrm_api3('ContributionRecur', 'cancel', [
-      'id' => $this->id,
-    ]);
+    $message = $classification->isPaymentPlan() ? ts('Payment plan #%1 is cancelled.', [1 => $this->id]) : ts('Recurring contribution #%1 is cancelled.', [1 => $this->id]);
+    CRM_Core_Session::setStatus($message, ts('Cancelled'), 'success');
   }
 
 }
