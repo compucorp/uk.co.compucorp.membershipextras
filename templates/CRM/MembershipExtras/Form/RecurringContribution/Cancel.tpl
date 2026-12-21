@@ -35,7 +35,7 @@
       {/foreach}
     </div>
   {/if}
-  {if $form.cancel_reason}
+  {if array_key_exists('cancel_reason', $form)}
     <fieldset class="crm-section membershipextras-cancel-question membershipextras-cancel-reason">
       <legend>{$form.cancel_reason.label}</legend>
       {foreach from=$reasonHelp key=value item=help}
