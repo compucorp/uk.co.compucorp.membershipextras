@@ -63,7 +63,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
 
-    $this->openForm($planID, ['cancel_memberships' => 1, 'cancel_pending_installments' => 1], FormWrapper::SUBMITTED);
+    $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'cancel_pending_installments' => 1], FormWrapper::SUBMITTED);
 
     $this->assertSame('Cancelled', $this->getRecurStatus($planID));
     $this->assertSame('Cancelled', $this->getMembershipStatus($membershipID));
@@ -77,7 +77,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $this->usePaymentProvider($planID);
     $this->isProcessed = FALSE;
 
-    $this->openForm($planID, ['cancel_memberships' => 1, 'cancel_pending_installments' => 1], FormWrapper::SUBMITTED);
+    $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'cancel_pending_installments' => 1], FormWrapper::SUBMITTED);
 
     $this->assertSame('In Progress', $this->getRecurStatus($planID));
     $this->assertNotSame('Cancelled', $this->getMembershipStatus($membershipID));
@@ -85,6 +85,50 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $status = $this->getLastStatus();
     $this->assertSame('error', $status['type']);
     $this->assertStringStartsWith('Nothing was changed', $status['text']);
+  }
+
+  public function testReasonQuestionDefaultsToLeaving(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $form = $this->getForm($this->openForm($planID));
+
+    $this->assertTrue($form->elementExists('cancel_reason'));
+    $this->assertSame('Why do you want to cancel the plan?', $form->getElement('cancel_reason')->getLabel());
+    $this->assertSame('member_leaving', $form->setDefaultValues()['cancel_reason']);
+  }
+
+  public function testReasonIsRequiredWhenThereAreMemberships(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $errors = $this->openForm($planID, ['cancel_reason' => ''], FormWrapper::VALIDATED)->getValidationOutput();
+
+    $this->assertArrayHasKey('cancel_reason', $errors);
+  }
+
+  public function testPayingAnotherWayDetachesTheMemberships(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+
+    $this->openForm($planID, ['cancel_reason' => 'pay_another_way'], FormWrapper::SUBMITTED);
+
+    $this->assertNotSame('Cancelled', $this->getMembershipStatus($membershipID));
+    $this->assertNull(CRM_Core_DAO::getFieldValue('CRM_Member_DAO_Membership', $membershipID, 'contribution_recur_id'));
+  }
+
+  /**
+   * @dataProvider provideRecordsWithoutMemberships
+   */
+  public function testNoReasonQuestionWithoutMemberships(string $record): void {
+    $contactID = $this->createContact();
+    $recurID = $record === 'donation'
+      ? $this->createRecurringContribution($contactID)
+      : $this->createRenewedPlan($contactID, $this->createMembershipType())[0];
+
+    $this->assertFalse($this->getForm($this->openForm($recurID))->elementExists('cancel_reason'));
+  }
+
+  public function provideRecordsWithoutMemberships(): array {
+    return [['donation'], ['old period']];
   }
 
   private function openForm(int $recurID, array $values = [], int $state = FormWrapper::BUILT): FormWrapper {
@@ -96,6 +140,16 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
       // The form posts this, so that the status isn't worked out again.
       'force_cancellation' => 1,
     ])->processForm($state);
+  }
+
+  /**
+   * Gets the form itself, which the wrapper keeps to itself.
+   */
+  private function getForm(FormWrapper $wrapper): CRM_MembershipExtras_Form_RecurringContribution_Cancel {
+    $property = new ReflectionProperty(FormWrapper::class, 'form');
+    $property->setAccessible(TRUE);
+
+    return $property->getValue($wrapper);
   }
 
   private function usePaymentProvider(int $recurID): void {

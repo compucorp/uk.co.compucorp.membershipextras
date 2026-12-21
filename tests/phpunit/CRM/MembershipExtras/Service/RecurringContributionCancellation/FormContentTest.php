@@ -249,6 +249,33 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertSame([], $this->getContent($this->createRecurringContribution($this->createContact()))->getMemberships());
   }
 
+  public function testReasonQuestionForAPlan(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $question = $this->getContent($planID)->getReasonQuestion();
+
+    $this->assertSame('Why do you want to cancel the plan?', $question['label']);
+    $this->assertSame([
+      'member_leaving' => 'Cancels the plan and sets the status of all linked memberships to Cancelled.',
+      'pay_another_way' => 'Cancels the plan and detaches the memberships without changing their status, so that you can collect payment another way.',
+    ], $question['help']);
+  }
+
+  public function testReasonQuestionForARecurringContributionWithAMembership(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $recurID = $this->createRecurringContribution($this->createContact());
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = {$recurID} WHERE id = {$this->getMembershipIDsOnPlan($planID)[0]}");
+
+    $question = $this->getContent($recurID)->getReasonQuestion();
+
+    $this->assertSame('Why do you want to cancel the recurring contribution?', $question['label']);
+    $this->assertStringStartsWith('Cancels the recurring contribution and', $question['help']['member_leaving']);
+  }
+
+  public function testNoReasonQuestionForADonation(): void {
+    $this->assertNull($this->getContent($this->createRecurringContribution($this->createContact()))->getReasonQuestion());
+  }
+
   private function useMandate(string $provider, array $usedBy): void {
     $this->usage = ['provider' => $provider, 'has_mandate' => TRUE, 'used_by' => $usedBy];
   }

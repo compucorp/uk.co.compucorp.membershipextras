@@ -1,5 +1,6 @@
 <?php
 
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Answers as Answers;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification as Classification;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier as Classifier;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate as Mandate;
@@ -133,6 +134,36 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     }
 
     return $notices;
+  }
+
+  /**
+   * Gets the reason question, which is only asked about memberships.
+   *
+   * @return array|null
+   *   With the label, and the help text under each answer keyed by its value.
+   */
+  public function getReasonQuestion(): ?array {
+    if (empty($this->memberships)) {
+      return NULL;
+    }
+
+    if ($this->classification->isPaymentPlan()) {
+      return [
+        'label' => ts('Why do you want to cancel the plan?'),
+        'help' => [
+          Answers::REASON_LEAVING => ts('Cancels the plan and sets the status of all linked memberships to Cancelled.'),
+          Answers::REASON_PAY_ANOTHER_WAY => ts('Cancels the plan and detaches the memberships without changing their status, so that you can collect payment another way.'),
+        ],
+      ];
+    }
+
+    return [
+      'label' => ts('Why do you want to cancel the recurring contribution?'),
+      'help' => [
+        Answers::REASON_LEAVING => ts('Cancels the recurring contribution and sets the status of all linked memberships to Cancelled.'),
+        Answers::REASON_PAY_ANOTHER_WAY => ts('Cancels the recurring contribution and detaches the memberships without changing their status, so that you can collect payment another way.'),
+      ],
+    ];
   }
 
   private function describeOldPeriod(): string {

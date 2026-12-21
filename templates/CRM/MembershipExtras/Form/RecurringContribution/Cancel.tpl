@@ -35,6 +35,17 @@
       {/foreach}
     </div>
   {/if}
+  {if $form.cancel_reason}
+    <fieldset class="crm-section membershipextras-cancel-question membershipextras-cancel-reason">
+      <legend>{$form.cancel_reason.label}</legend>
+      {foreach from=$reasonHelp key=value item=help}
+        <div class="membershipextras-cancel-answer">
+          {$form.cancel_reason.$value.html}
+          <div class="description">{$help|escape}</div>
+        </div>
+      {/foreach}
+    </fieldset>
+  {/if}
   {if $isMembershipextrasPaymentPlan}
   <table class="form-layout-compressed">
     <tbody>
@@ -44,14 +55,6 @@
         </td>
         <td>
           {$form.cancel_pending_installments.html}
-        </td>
-      </tr>
-      <tr>
-        <td class="label">
-          <label>{$form.cancel_memberships.label}</label>
-        </td>
-        <td>
-          {$form.cancel_memberships.html}
         </td>
       </tr>
     </tbody>

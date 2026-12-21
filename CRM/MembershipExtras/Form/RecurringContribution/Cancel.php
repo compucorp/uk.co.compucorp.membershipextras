@@ -106,13 +106,12 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
         FALSE
       );
 
-      $this->add(
-        'checkbox',
-        'cancel_memberships',
-        ts('Do you wish to cancel any linked membership?'),
-        '',
-        FALSE
-      );
+    }
+
+    $reasonQuestion = $this->content->getReasonQuestion();
+    if ($reasonQuestion) {
+      $this->addRadio('cancel_reason', $reasonQuestion['label'], Answers::getReasonLabels(), [], NULL, TRUE);
+      $this->assign('reasonHelp', $reasonQuestion['help']);
     }
 
     $this->addButtons([
@@ -129,6 +128,15 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
   }
 
   /**
+   * @inheritdoc
+   */
+  public function setDefaultValues() {
+    return [
+      'cancel_reason' => Answers::REASON_LEAVING,
+    ];
+  }
+
+  /**
    * Cancels it with the answers given.
    *
    * Everything is worked out again here, because the records can have changed
@@ -138,7 +146,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
     $values = $this->controller->exportValues($this->_name);
     $classification = Classifier::classify($this->id);
     $answers = new Answers(
-      !$this->isMembershipextrasPaymentPlan || !empty($values['cancel_memberships']) ? Answers::REASON_LEAVING : Answers::REASON_PAY_ANOTHER_WAY,
+      $values['cancel_reason'] ?? Answers::REASON_LEAVING,
       Answers::END_DATE_KEEP,
       NULL,
       !empty($values['cancel_pending_installments']) ? Answers::INSTALMENTS_CANCEL : Answers::INSTALMENTS_LEAVE
