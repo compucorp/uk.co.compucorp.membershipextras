@@ -72,8 +72,30 @@
       };
     }
 
-    function formatNewEndDate(answers, newEndDate) {
-      return answers.endDateOption === 'today' ? settings.endDate.today_display : CRM.utils.formatDate(newEndDate);
+    /**
+     * Formats a Y-m-d date as CRM_Utils_Date::customFormat() does with the
+     * full date format, so that it matches the dates around it.
+     */
+    function formatDate(date) {
+      var parts = date.split('-');
+      var month = parseInt(parts[1], 10);
+      var day = parseInt(parts[2], 10);
+      var suffixes = {1: 'st', 2: 'nd', 3: 'rd', 21: 'st', 22: 'nd', 23: 'rd', 31: 'st'};
+      var values = {
+        b: settings.dates.shortMonths[month],
+        B: settings.dates.months[month],
+        d: parts[2],
+        e: (day < 10 ? ' ' : '') + day,
+        E: String(day),
+        f: suffixes[day] || 'th',
+        m: parts[1],
+        Y: parts[0],
+        y: parts[0].substr(2)
+      };
+
+      return settings.dates.format.replace(/%([bBdeEfmYy])/g, function (token, letter) {
+        return values[letter];
+      });
     }
 
     function updateEndDateQuestion(answers, newEndDate, changes) {
@@ -119,7 +141,7 @@
         if (membership.end_date_display) {
           $cell.append($('<s>').text(membership.end_date_display), ' \u2192 ');
         }
-        $cell.append($('<strong>').text(formatNewEndDate(answers, newEndDate)));
+        $cell.append($('<strong>').text(formatDate(newEndDate)));
       });
     }
 
@@ -167,7 +189,7 @@
         var $line = $form.find('.membershipextras-cancel-confirm li[data-line="' + index + '"]');
         var text = line.text;
         if (newEndDate && text.indexOf(settings.dateMarker) !== -1) {
-          text = text.split(settings.dateMarker).join(formatNewEndDate(answers, newEndDate));
+          text = text.split(settings.dateMarker).join(formatDate(newEndDate));
         }
         $line.text(text).toggle(appliesTo(line.when, state));
       });

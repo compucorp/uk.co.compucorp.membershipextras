@@ -255,7 +255,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
    *
    * @return array|null
    *   With the label, the answers, the help text under each answer, the hints
-   *   for a chosen date, and today's date.
+   *   for a chosen date, and today's date as Y-m-d.
    */
   public function getEndDateQuestion(): ?array {
     if (empty($this->memberships)) {
@@ -283,7 +283,6 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
           'future' => ts('This date is in the future. The membership is still set to Cancelled today.'),
         ],
         'today' => $today,
-        'today_display' => self::formatDate($today),
       ];
     }
 
@@ -305,7 +304,6 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
         'future' => ts('This date is in the future. The memberships are still set to Cancelled today.'),
       ],
       'today' => $today,
-      'today_display' => self::formatDate($today),
     ];
   }
 

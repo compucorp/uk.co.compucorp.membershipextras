@@ -116,6 +116,12 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
       'endDate' => $endDateQuestion,
       'confirmLines' => $confirmLines,
       'dateMarker' => FormContent::DATE_MARKER,
+      // A chosen date is shown as the server shows dates.
+      'dates' => [
+        'format' => CRM_Core_Config::singleton()->dateformatFull,
+        'months' => CRM_Utils_Date::getFullMonthNames(),
+        'shortMonths' => CRM_Utils_Date::getAbbrMonthNames(),
+      ],
     ]));
     Civi::resources()->addScriptFile('uk.co.compucorp.membershipextras', 'js/cancelRecurringContribution.js');
 
