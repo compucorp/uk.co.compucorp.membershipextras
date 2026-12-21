@@ -210,12 +210,20 @@
 
     $form.on('change', 'input[name="cancel_reason"], input[name="end_date_option"], input[name="end_date"], input[name="pending_instalments"]', update);
 
-    // Clicking or typing in the date field selects "On another date". The
-    // visible date input is added by CiviCRM after this runs.
-    $form.on('focus input', '.membershipextras-cancel-end-date-question input.crm-form-date', function () {
+    function selectAnotherDate() {
       var $other = $endDateOption.filter('[value="date"]');
       if (!$other.prop('checked')) {
         $other.prop('checked', true).trigger('change');
+      }
+    }
+
+    // Clicking or typing in the date field, or a date set there any other
+    // way, selects "On another date". The visible date input is added by
+    // CiviCRM after this runs.
+    $form.on('focus input', '.membershipextras-cancel-end-date-question input.crm-form-date', selectAnotherDate);
+    $endDate.on('change', function () {
+      if ($endDate.val()) {
+        selectAnotherDate();
       }
     });
 
