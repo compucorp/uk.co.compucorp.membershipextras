@@ -58,7 +58,7 @@
       {/foreach}
     </fieldset>
   {/if}
-  {if $form.pending_instalments}
+  {if array_key_exists('pending_instalments', $form)}
     <fieldset class="crm-section membershipextras-cancel-question membershipextras-cancel-instalments">
       <legend>{$form.pending_instalments.label}</legend>
       <p class="description">{$instalmentsQuestion.count_line|escape}</p>
