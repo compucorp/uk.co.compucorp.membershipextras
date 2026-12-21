@@ -1,8 +1,8 @@
 <?php
 
+use CRM_MembershipExtras_Hook_Config_OrderCompletion as OrderCompletion;
 use CRM_MembershipExtras_Service_MembershipEndDateCalculator as MembershipEndDateCalculator;
 use CRM_MembershipExtras_Service_SupportedPaymentProcessors as SupportedPaymentProcessors;
-use CRM_MembershipExtras_ExtensionUtil as ExtensionUti;
 
 /**
  * Implements hook to be run before a membership is created/edited.
@@ -24,22 +24,6 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
   private $id;
 
   /**
-   * The membership payment contribution ID.
-   *
-   * @var int
-   */
-  private $paymentContributionID;
-
-  /**
-   * The payment type e.g. refund or owed
-   *
-   * see CRM_Contribute_Form_AdditionalPayment::getPaymentType
-   *
-   * @var string
-   */
-  private $paymentType;
-
-  /**
    * We don't want to extend the same membership
    * more than one time if for whatever reason
    * this hook get called more than one time
@@ -51,42 +35,22 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
    */
   private static $extendedMemberships = [];
 
-  /**
-   * The membership activity status
-   *
-   * @var string
-   */
-  private $membershipActivityStatus;
-
-  public function __construct($id, &$params, $contributionID, $paymentType) {
+  public function __construct($id, &$params) {
     $this->id = $id;
     $this->params = &$params;
-    $this->paymentContributionID = $contributionID;
-    $this->paymentType = $paymentType;
   }
 
   /**
    * Preprocesses parameters used for Membership operations.
    */
   public function preProcess() {
-    $preventMembershipDateExtension = (
-        $this->paymentContributionID ||
-        $this->isRecordingPayment() ||
-        $this->isBulkStatusUpdate() ||
-        $this->editedFromPaymentAPIContext()
-      ) && $this->isSupportedPaymentPlanMembership();
+    if (OrderCompletion::isRenewingMemberships()) {
+      $this->applyPaymentRules();
+      return;
+    }
 
-    $null = NULL;
-    $contributionId = (int) $this->paymentContributionID;
-
-    CRM_Utils_Hook::singleton()->invoke(
-      ['preventMembershipDateExtension', 'contributionId'],
-      $preventMembershipDateExtension, $contributionId, $null, $null, $null, $null,
-      'membershipextras_preventMembershipDateExtension'
-    );
-
-    if ($preventMembershipDateExtension) {
-      $this->preventExtendingPaymentPlanMembership();
+    if ($this->isExtensionPreventedByHook(FALSE, 0)) {
+      unset($this->params['end_date'], $this->params['membership_activity_status']);
     }
 
     if (!in_array($this->id, self::$extendedMemberships)) {
@@ -103,116 +67,125 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
     }
   }
 
-  private function isRecordingPayment() {
-    $paymentRecordingDetails = $this->parsePaymentRecordingInformation();
-
-    if (empty($paymentRecordingDetails)) {
-      return FALSE;
+  /**
+   * Decides what a completed payment does to the membership.
+   *
+   * Core is about to add a term to it. That is only right when the membership
+   * still waits for the term that this payment pays for:
+   * - A Pending membership is activated by core, with the dates it already has.
+   * - A membership with an unused term flag gets one term from core.
+   * - Any other membership got its term before the payment, so it keeps its
+   *   dates.
+   *
+   * A membership that was cancelled doesn't change at all. Core only gets here
+   * with one when the contribution also pays for a membership that is live.
+   *
+   * @see CRM_MembershipExtras_Service_MembershipTermFlag
+   */
+  private function applyPaymentRules() {
+    $before = OrderCompletion::getMembershipBefore((int) $this->id);
+    if ($before === NULL) {
+      // Not on the contribution, e.g. inherited from a membership that is. Core
+      // copies the dates and status of that one.
+      return;
     }
 
-    $isAddAction = FALSE;
-    if (!empty($paymentRecordingDetails['action']) && $paymentRecordingDetails['action'] == 'add') {
-      $isAddAction = TRUE;
+    if (OrderCompletion::isProtected((int) $this->id)) {
+      $this->keepMembership($before);
+      return;
     }
 
-    $contributionId = NULL;
-    if (!empty($paymentRecordingDetails['id'])) {
-      $contributionId = $paymentRecordingDetails['id'];
+    if ($this->isPending($before['status_id'])) {
+      return;
     }
 
-    $isRecordPayment = $this->paymentType === 'owed';
-
-    if ($isAddAction && $contributionId && $isRecordPayment) {
-      $this->paymentContributionID = $contributionId;
-
-      return TRUE;
+    $isExtensionPrevented = !OrderCompletion::hasUnpaidTerm((int) $this->id);
+    if ($this->isExtensionPreventedByHook($isExtensionPrevented, OrderCompletion::getCompletingContributionID())) {
+      $this->keepMembershipDates($before);
+      return;
     }
 
-    return FALSE;
+    OrderCompletion::allowTerm((int) $this->id);
   }
 
   /**
-   * Checks the request to see if a bulk status update is being done.
-   *
-   * @return bool
-   * @throws \CRM_Core_Exception
+   * Lets other extensions prevent the membership from being extended, e.g.
+   * Finance Extras when a credit note paid for part of the contribution.
    */
-  private function isBulkStatusUpdate() {
-    $statusNext = CRM_Utils_Request::retrieve('_qf_Status_next', 'String');
-    $contributionStatusID = CRM_Utils_Request::retrieve('contribution_status_id', 'String');
-    $currentPath = CRM_Utils_System::currentPath();
+  private function isExtensionPreventedByHook(bool $preventMembershipDateExtension, int $contributionId): bool {
+    $null = NULL;
+    CRM_Utils_Hook::singleton()->invoke(
+      ['preventMembershipDateExtension', 'contributionId'],
+      $preventMembershipDateExtension, $contributionId, $null, $null, $null, $null,
+      'membershipextras_preventMembershipDateExtension'
+    );
 
-    if (stripos($currentPath, 'civicrm/contribute/search') !== FALSE && $statusNext === 'Update Pending Status' && !empty($contributionStatusID)) {
-      return TRUE;
-    }
-
-    return FALSE;
-  }
-
-  private function parsePaymentRecordingInformation() {
-    $recordPaymentEntryURL = CRM_Utils_Request::retrieve('entryURL', 'String');
-    $recordPaymentEntryURL = html_entity_decode($recordPaymentEntryURL);
-
-    $urlParts = parse_url($recordPaymentEntryURL);
-
-    if (!empty($urlParts['query'])) {
-      parse_str($urlParts['query'], $urlParams);
-      return $urlParams;
-    }
-
-    return [];
+    return $preventMembershipDateExtension;
   }
 
   /**
-   * Is this membership is being edited from
-   * Payment.create API context ?
+   * Keeps the membership's dates, and the status that goes with them.
    *
-   * This method works with this class
-   * CRM_MembershipExtras_Hook_Config_APIWrapper_PaymentAPI
-   * that sets `paymentApiCalled` flag if Payment.Create is being
-   * called, and if it is the case then we prevent extending
-   * the membership.
+   * The dates are set rather than removed, because core also writes them to the
+   * membership log. Without membership_activity_status core adds no renewal
+   * activity.
    *
-   * @return bool
+   * @param array $before
+   *   The membership before core changed it.
    */
-  private function editedFromPaymentAPIContext() {
-    if (!empty(Civi::$statics[ExtensionUti::LONG_NAME]['paymentApiCalled'])) {
-      return TRUE;
+  private function keepMembershipDates(array $before) {
+    if ($this->isStatusSetByHand($before)) {
+      $this->keepMembership($before);
+      return;
     }
 
-    return FALSE;
+    $this->putBackDates($before);
+
+    $status = CRM_Member_BAO_MembershipStatus::getMembershipStatusByDate(
+      $before['start_date'],
+      $before['end_date'],
+      $before['join_date'],
+      'now',
+      TRUE,
+      $this->params['membership_type_id'] ?? $before['membership_type_id'],
+      $this->params
+    );
+    $this->params['status_id'] = $status['id'] ?? $before['status_id'];
   }
 
   /**
-   * Prevents extending supported payment plan Membership.
+   * Keeps the membership's dates and the status that staff gave it.
    *
-   * If a membership price will be paid using
-   * payment plan then each time an installment get
-   * paid the membership will get extended.
-   * For example if you have 12 installments for
-   * a 1 year membership, then each time an
-   * installment get paid the membership will get extended
-   * by one year, this method prevent civicrm from doing that
-   * so the membership gets only extended once when you renew it.
+   * @param array $before
+   *   The membership before core changed it.
    */
-  public function preventExtendingPaymentPlanMembership() {
-    unset($this->params['end_date']);
-    $this->preventCreatingRenewalActivity();
+  private function keepMembership(array $before) {
+    $this->putBackDates($before);
+    $this->params['status_id'] = $before['status_id'];
+    $this->params['is_override'] = $before['is_override'];
+    $this->params['status_override_end_date'] = $before['status_override_end_date'] ?: 'null';
+  }
+
+  private function putBackDates(array $before) {
+    foreach (['join_date', 'start_date', 'end_date'] as $dateField) {
+      $this->params[$dateField] = empty($before[$dateField]) ? 'null' : CRM_Utils_Date::isoToMysql($before[$dateField]);
+    }
+    unset($this->params['log_start_date'], $this->params['membership_activity_status']);
+  }
+
+  private function isPending(int $statusID): bool {
+    return $statusID === (int) CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Pending');
   }
 
   /**
-   * Prevents creating membership renew activity.
+   * Did staff set the status, rather than the membership's dates?
    *
-   * If we are not extending the payment plan membership
-   * we should also prevent CiviCRM from
-   * creating renewal activity.
+   * A Cancelled or Deceased status is never worked out from the dates, so it
+   * counts even when the override isn't set.
    */
-  public function preventCreatingRenewalActivity() {
-    if (isset($this->params['membership_activity_status'])) {
-      $this->membershipActivityStatus = $this->params['membership_activity_status'];
-      unset($this->params['membership_activity_status']);
-    }
-
+  private function isStatusSetByHand(array $before): bool {
+    return !empty($before['is_override'])
+      || CRM_MembershipExtras_Service_CancelledMembershipStatus::includes($before['status_id']);
   }
 
   /**
@@ -223,7 +196,7 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
    * @return bool
    */
   private function isSupportedPaymentPlanMembership() {
-    $recContributionID = $this->getMembershipRecurringContributionID();
+    $recContributionID = $this->getRecurringContributionFromMembership($this->id);
 
     if ($recContributionID === NULL) {
       return FALSE;
@@ -240,22 +213,6 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
     }
 
     return FALSE;
-  }
-
-  /**
-   * Gets the associated recurring contribution ID for
-   * the membership payment(contribution) if it does exist.
-   *
-   * @return int|null
-   *   The recurring contribution ID or NULL
-   *   if no recurring contribution exist.
-   */
-  private function getMembershipRecurringContributionID() {
-    if (!empty($this->paymentContributionID)) {
-      return $this->getRecurringContributionIDFromContributionID($this->paymentContributionID);
-    }
-
-    return $this->getRecurringContributionFromMembership($this->id);
   }
 
   /**
@@ -304,28 +261,6 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
   }
 
   /**
-   * Obtains recurring contribution ID from the contribution.
-   *
-   * @param int $contributionID
-   *
-   * @return int|null
-   * @throws \CiviCRM_API3_Exception
-   */
-  private function getRecurringContributionIDFromContributionID($contributionID) {
-    $paymentContribution = civicrm_api3('Contribution', 'get', [
-      'sequential' => 1,
-      'id' => $contributionID,
-      'return' => ['id', 'contribution_recur_id'],
-    ]);
-
-    if (empty($paymentContribution['values'][0]['contribution_recur_id'])) {
-      return NULL;
-    }
-
-    return $paymentContribution['values'][0]['contribution_recur_id'];
-  }
-
-  /**
    * Determines if the membership is paid using payment plan option.
    *
    * @return bool
@@ -360,9 +295,6 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
     }
 
     $this->params['end_date'] = MembershipEndDateCalculator::calculate($this->id);
-    if ($this->membershipActivityStatus) {
-      $this->params['membership_activity_status'] = $this->membershipActivityStatus;
-    }
   }
 
   /**

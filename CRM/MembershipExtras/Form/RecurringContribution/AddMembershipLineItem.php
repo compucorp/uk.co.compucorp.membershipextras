@@ -308,6 +308,9 @@ class CRM_MembershipExtras_Form_RecurringContribution_AddMembershipLineItem exte
   /**
    * Searches for membership type in contact's active memberships.
    *
+   * Leaves out the cancelled ones. The instalments of the plan would pay for
+   * it, but a payment leaves a cancelled membership as it is.
+   *
    * @param $contactID
    * @param $membershipTypeID
    * @param bool $getCount
@@ -321,6 +324,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_AddMembershipLineItem exte
       'sequential' => 1,
       'contact_id' => $contactID,
       'membership_type_id' => $membershipTypeID,
+      'status_id' => ['NOT IN' => CRM_MembershipExtras_Service_CancelledMembershipStatus::getIDs()],
       'options' => ['sort' => 'id desc'],
     ]);
 

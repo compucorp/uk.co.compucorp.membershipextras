@@ -106,6 +106,11 @@ A good example is, if one contribution has a link to a Direct Debit Mandate, the
 
 However, if there are custom information on the contributions that should not be carried over to any new generated contributions. You are able to exclude them by going to **Administer -> Payment Plan Settings** and selecting them in “Custom groups to be excluded when auto-renew” setting.
 
+#### 5. (Advanced) Membership statuses that count as cancelled
+A membership with the status Cancelled or Deceased is not renewed when its payment plan auto-renews. The other memberships on the plan still are. A payment that arrives after the cancellation is recorded, but it does not bring the membership back: staff get a “Payment received on cancelled plan” activity on the contact instead.
+
+If your organisation has another membership status that means the same, add it in the “Membership statuses that count as cancelled” setting by going to **Administer -> Payment Plan Settings**.
+
 ## Support
 CiviCRM extension directory page: [https://civicrm.org/extensions/membership-extras](https://civicrm.org/extensions/membership-extras)
 

@@ -60,6 +60,21 @@ return [
       'placeholder' => ts('- select -'),
     ],
   ],
+  'membershipextras_paymentplan_cancelled_statuses' => [
+    'name' => 'membershipextras_paymentplan_cancelled_statuses',
+    'group_name' => 'MembershipExtras: Payment Plan',
+    'group' => 'membershipextras_paymentplan',
+    'type' => 'Array',
+    'quick_form_type' => 'Element',
+    'title' => 'Membership statuses that count as cancelled',
+    'html_type' => 'select',
+    'is_required' => FALSE,
+    'extra_attributes' => [
+      'class' => 'crm-select2',
+      'multiple' => 'multiple',
+      'placeholder' => ts('- select -'),
+    ],
+  ],
   'membershipextras_paymentplan_update_start_date_renewal' => [
     'group_name' => 'MembershipExtras: Payment Plan',
     'group' => 'membershipextras_paymentplan',

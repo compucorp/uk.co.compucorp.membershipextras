@@ -38,6 +38,15 @@
 the start date of the membership period is set as the end date of the last period + 1 day, so the start date increases each period{/ts}
 {/htxt}
 
+{htxt id="membershipextras_paymentplan_cancelled_statuses-title"}
+{ts}Membership statuses that count as cancelled{/ts}
+{/htxt}
+{htxt id="membershipextras_paymentplan_cancelled_statuses"}
+{ts}A membership with one of these statuses is not renewed when its payment plan auto-renews,
+and a payment that arrives late does not bring it back. If none is selected, Cancelled and Deceased are used.
+Statuses that come from the membership's dates, such as Expired, can't be chosen.{/ts}
+{/htxt}
+
 {htxt id="membershipextras_webform_existing_membership_mode-title"}
   {ts}Re-joining through a webform{/ts}
 {/htxt}

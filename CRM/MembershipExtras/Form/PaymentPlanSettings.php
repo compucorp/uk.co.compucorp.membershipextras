@@ -36,6 +36,10 @@ class CRM_MembershipExtras_Form_PaymentPlanSettings extends CRM_Core_Form {
           $this->addCustomGroupsToExcludeField($field);
           break;
 
+        case CRM_MembershipExtras_Service_CancelledMembershipStatus::SETTING:
+          $this->addCancelledStatusesField($field);
+          break;
+
         case 'membershipextras_webform_existing_membership_mode':
           $this->addWebformExistingMembershipModeField($field);
           break;
@@ -104,6 +108,17 @@ class CRM_MembershipExtras_Form_PaymentPlanSettings extends CRM_Core_Form {
       $field['name'],
       ts($field['title']),
       $customGroups,
+      $field['is_required'],
+      $field['extra_attributes']
+    );
+  }
+
+  private function addCancelledStatusesField($field) {
+    $this->add(
+      $field['html_type'],
+      $field['name'],
+      ts($field['title']),
+      CRM_MembershipExtras_Service_CancelledMembershipStatus::getOptions(),
       $field['is_required'],
       $field['extra_attributes']
     );

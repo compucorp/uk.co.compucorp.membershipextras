@@ -29,8 +29,9 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlan extends C
    * - Recurring contribution is active
    * - Recurring contribution is not cancelled
    * - Recurring contribution has either:
-   *   - At least one auto-renew, un-removed line item for a membership with an
-   *     end date before today + $daysToRenewInAdvance.
+   *   - At least one auto-renew, un-removed line item for a membership that
+   *     isn't cancelled, with an end date before today +
+   *     $daysToRenewInAdvance.
    *   - At least one auto-renew, un-removed line item and NO memberships, and
    *     next_run_date(*) is before today + $daysToRenewInAdvance.
    *
@@ -47,6 +48,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlan extends C
     $supportedPaymentProcessorsIDs = implode(',', $this->supportedPaymentProcessorIDs);
     $cancelledStatusID = $this->recurContributionStatusesNameMap['Cancelled'];
     $daysToRenewInAdvance = $this->daysToRenewInAdvance;
+    $earliestRenewingEndDate = $this->getEarliestRenewingEndDateSQL();
 
     // Latest end date across all the plan's lines, including the ones ended by
     // previous renewals, which the WHERE clause below filters out.
@@ -95,7 +97,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlan extends C
          AND msl.is_removed = 0
          AND msl.end_date IS NULL
     GROUP BY ccr.id
-      HAVING MIN(cm.end_date) <= DATE_ADD(CURDATE(), INTERVAL {$daysToRenewInAdvance} DAY)
+      HAVING {$earliestRenewingEndDate} <= DATE_ADD(CURDATE(), INTERVAL {$daysToRenewInAdvance} DAY)
       OR (
         COUNT(cm.id) = 0
         AND next_run_date <= DATE_ADD(CURDATE(), INTERVAL {$daysToRenewInAdvance} DAY)

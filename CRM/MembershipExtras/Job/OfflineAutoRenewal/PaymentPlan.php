@@ -3,8 +3,10 @@
 use Civi\Api4\Contribution;
 use Civi\Api4\Membership;
 use Civi\Api4\UserJob;
+use CRM_MembershipExtras_Service_CancelledMembershipStatus as CancelledMembershipStatus;
 use CRM_MembershipExtras_Service_MoneyUtilities as MoneyUtilities;
 use CRM_MembershipExtras_Service_MembershipEndDateCalculator as MembershipEndDateCalculator;
+use CRM_MembershipExtras_Service_MembershipTermFlag as MembershipTermFlag;
 use CRM_MembershipExtras_SettingsManager as SettingsManager;
 use CRM_MembershipExtras_Hook_CustomDispatch_PostOfflineAutoRenewal as PostOfflineAutoRenewalDispatcher;
 use CRM_MembershipExtras_Hook_CustomDispatch_CalculateMembershipMinimumFee as CalculateMembershipMinimumFeeHook;
@@ -233,7 +235,7 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
    */
   public function run() {
     self::$failedRenewals = [];
-    $paymentPlans = $this->getRecurringContributions();
+    $paymentPlans = $this->skipPaymentPlansWaitingForPayment($this->getRecurringContributions());
 
     // A failing plan must not stop the renewal of the plans queued after it,
     // so failed items are logged and dropped instead of aborting the queue.
@@ -266,6 +268,48 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
     $this->throwIfAnyRenewalFailed();
 
     return TRUE;
+  }
+
+  /**
+   * Leaves out the payment plans that still wait for the payment of a term.
+   *
+   * A member who renews with a new payment plan on a webform keeps the old end
+   * date until the first payment, so the plan looks due for renewal. Renewing
+   * it here would give one free term, and the payment would add another. The
+   * same goes for a member on a plan who renews without one and hasn't paid
+   * the invoice yet.
+   *
+   * @param array $paymentPlans
+   *   As returned by getRecurringContributions().
+   *
+   * @return array
+   */
+  private function skipPaymentPlansWaitingForPayment(array $paymentPlans) {
+    $waitingPlanIDs = MembershipTermFlag::getPaymentPlansWaitingForPayment(array_column($paymentPlans, 'contribution_recur_id'));
+    if (empty($waitingPlanIDs)) {
+      return $paymentPlans;
+    }
+
+    \Civi::log()->info('Skipped the renewal of these payment plans, because the first payment of their current term is not completed yet: ' . implode(', ', $waitingPlanIDs));
+
+    return array_values(array_filter(
+      $paymentPlans,
+      fn($paymentPlan) => !in_array((int) $paymentPlan['contribution_recur_id'], $waitingPlanIDs, TRUE)
+    ));
+  }
+
+  /**
+   * Gets the SQL for the earliest end date of the memberships on a plan that
+   * still renew, for use in getRecurringContributions().
+   *
+   * It is NULL, so the plan is never due, when all of them are cancelled.
+   *
+   * @return string
+   */
+  protected function getEarliestRenewingEndDateSQL() {
+    $cancelledStatusIDs = implode(',', CancelledMembershipStatus::getIDs());
+
+    return "MIN(CASE WHEN cm.status_id NOT IN ({$cancelledStatusIDs}) THEN cm.end_date END)";
   }
 
   /**
@@ -368,6 +412,7 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
       $transaction = new CRM_Core_Transaction(TRUE);
 
       $processor->setLastContribution();
+      $processor->takeCancelledMembershipsOffNextPeriod();
       $processor->renew();
       $processor->dispatchMembershipRenewalHook();
 
@@ -423,6 +468,38 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
    */
   protected function usesNextScheduledContributionDate() {
     return TRUE;
+  }
+
+  /**
+   * Sets the plan's lines of cancelled memberships not to renew.
+   *
+   * This is what staff do by hand when they remove a membership from the next
+   * period in View/Modify Future Instalments. renew() only extends and copies
+   * the lines that renew, so the dates and the amount of the new period come
+   * from the other memberships.
+   */
+  private function takeCancelledMembershipsOffNextPeriod() {
+    $lines = CRM_Core_DAO::executeQuery(
+      'SELECT msl.id
+         FROM membershipextras_subscription_line msl
+         JOIN civicrm_line_item li ON li.id = msl.line_item_id AND li.entity_table = %1
+         JOIN civicrm_membership m ON m.id = li.entity_id
+        WHERE msl.contribution_recur_id = %2
+          AND msl.auto_renew = 1
+          AND msl.is_removed = 0
+          AND m.status_id IN (%3)',
+      [
+        1 => ['civicrm_membership', 'String'],
+        2 => [$this->currentRecurContributionID, 'Integer'],
+        3 => [implode(',', CancelledMembershipStatus::getIDs()), 'CommaSeparatedIntegers'],
+      ]
+    );
+    while ($lines->fetch()) {
+      CRM_MembershipExtras_BAO_ContributionRecurLineItem::create([
+        'id' => $lines->id,
+        'auto_renew' => 0,
+      ]);
+    }
   }
 
   /**
@@ -799,6 +876,9 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
   /**
    * Returns existing membership ID for contact and given membership type.
    *
+   * A cancelled one isn't used: the new period would be billed, but its payments
+   * leave a cancelled membership as it is. The member gets a new one instead.
+   *
    * @param array $lineItem
    * @param array $priceFieldValue
    *
@@ -821,6 +901,7 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
       'sequential' => 1,
       'contact_id' => $this->currentRecurringContribution['contact_id'],
       'membership_type_id' => $priceFieldValue['membership_type_id'],
+      'status_id' => ['NOT IN' => CancelledMembershipStatus::getIDs()],
       'options' => ['sort' => 'id desc'],
     ]);
 

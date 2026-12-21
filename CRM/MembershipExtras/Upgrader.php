@@ -15,6 +15,7 @@ class CRM_MembershipExtras_Upgrader extends CRM_Extension_Upgrader_Base {
       new CRM_MembershipExtras_Setup_Manage_ManualPaymentProcessorType(),
       new CRM_MembershipExtras_Setup_Manage_ManualPaymentProcessor(),
       new CRM_MembershipExtras_Setup_Manage_PaymentPlanActivityTypes(),
+      new CRM_MembershipExtras_Setup_Manage_LatePaymentActivityType(),
       new CRM_MembershipExtras_Setup_Manage_FutureMembershipStatusRules(),
     ];
     foreach ($creationSteps as $step) {
@@ -25,6 +26,7 @@ class CRM_MembershipExtras_Upgrader extends CRM_Extension_Upgrader_Base {
     $configurationSteps = [
       new CRM_MembershipExtras_Setup_Configure_SetManualPaymentProcessorAsDefaultProcessor(),
       new CRM_MembershipExtras_Setup_Configure_DisableContributionCancelActionsExtension(),
+      new CRM_MembershipExtras_Setup_Configure_SetDefaultCancelledMembershipStatuses(),
     ];
     foreach ($configurationSteps as $step) {
       $step->apply();

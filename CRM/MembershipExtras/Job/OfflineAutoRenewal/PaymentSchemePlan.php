@@ -52,6 +52,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentSchemePlan extends CRM_
     $supportedPaymentProcessorsIDs = implode(',', $this->supportedPaymentProcessorIDs);
     $cancelledStatusID = $this->recurContributionStatusesNameMap['Cancelled'];
     $daysToRenewInAdvance = $this->daysToRenewInAdvance;
+    $earliestRenewingEndDate = $this->getEarliestRenewingEndDateSQL();
     $latestCurrentMembershipEndDate = $this->getLatestCurrentMembershipEndDateSubquery();
 
     $query = "
@@ -69,7 +70,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentSchemePlan extends CRM_
          AND msl.auto_renew = 1
          AND msl.is_removed = 0
     GROUP BY ccr.id
-      HAVING MIN(cm.end_date) <= DATE_ADD(CURDATE(), INTERVAL {$daysToRenewInAdvance} DAY)
+      HAVING {$earliestRenewingEndDate} <= DATE_ADD(CURDATE(), INTERVAL {$daysToRenewInAdvance} DAY)
           OR (
             COUNT(cm.id) = 0
             AND COUNT(msl.id) > 0

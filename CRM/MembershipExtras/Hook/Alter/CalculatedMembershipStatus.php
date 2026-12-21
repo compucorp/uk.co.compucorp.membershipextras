@@ -1,5 +1,7 @@
 <?php
 
+use CRM_MembershipExtras_Hook_Config_OrderCompletion as OrderCompletion;
+
 /**
  * Calculates membership status taking into account in_arrears and not_arrears
  * start and end events.
@@ -79,8 +81,13 @@ class CRM_MembershipExtras_Hook_Alter_CalculatedMembershipStatus {
 
     // If membership is being created, we won't be able to tell if it's for a
     // payment plan or not.
-    $isMembershipExist = CRM_Utils_Array::value('id', $this->membership, false);
+    $isMembershipExist = CRM_Utils_Array::value('id', $this->membership, FALSE);
     if (!$isMembershipExist) {
+      return;
+    }
+
+    if (OrderCompletion::isRenewingMemberships() && OrderCompletion::isProtected((int) $membership['id'])) {
+      $this->keepStatus($calculatedStatus);
       return;
     }
 
@@ -92,6 +99,24 @@ class CRM_MembershipExtras_Hook_Alter_CalculatedMembershipStatus {
 
     // Otherwise, recalculate status taking into account arrears related events.
     $this->recalculateMembershipStatus($calculatedStatus);
+  }
+
+  /**
+   * Keeps the status of a cancelled membership while its contribution is being
+   * paid.
+   *
+   * Core works out the status from the dates before it renews a membership, and
+   * writes it straight to the table. Without this, a cancelled membership would
+   * become live for a moment and then be cancelled again, and other extensions
+   * such as CiviRules would act on that.
+   *
+   * @param array $calculatedStatus
+   */
+  private function keepStatus(&$calculatedStatus) {
+    $statusID = OrderCompletion::getMembershipBefore((int) $this->membership['id'])['status_id'];
+    // Core compares the type as well, so use its own value when it passed one.
+    $calculatedStatus['id'] = $this->membership['status_id'] ?? (string) $statusID;
+    $calculatedStatus['name'] = CRM_Core_PseudoConstant::getName('CRM_Member_BAO_Membership', 'status_id', $statusID);
   }
 
   /**
@@ -134,10 +159,10 @@ class CRM_MembershipExtras_Hook_Alter_CalculatedMembershipStatus {
   private function recalculateMembershipStatus(&$calculatedStatus) {
     foreach (self::$memberShipStatuses as $status) {
       $statusStartEvent = CRM_Utils_Array::value('start_event', $status);
-      $startEventIsArrearsRelated = stripos($statusStartEvent, 'arrears') !== false;
+      $startEventIsArrearsRelated = stripos($statusStartEvent, 'arrears') !== FALSE;
 
       $statusEndEvent = CRM_Utils_Array::value('end_event', $status);
-      $endEventIsArrearsRelated = stripos($statusEndEvent, 'arrears') !== false;
+      $endEventIsArrearsRelated = stripos($statusEndEvent, 'arrears') !== FALSE;
 
       if (!$startEventIsArrearsRelated && !$endEventIsArrearsRelated) {
         // If we reach calculated status, we don't need to consider other options by weight.
@@ -187,7 +212,7 @@ class CRM_MembershipExtras_Hook_Alter_CalculatedMembershipStatus {
    *   True if the event has occurred, false otherwise
    */
   private function checkEvent($event, $referenceDate, $adjustUnit, $adjustInterval) {
-    switch($event) {
+    switch ($event) {
       case 'start_date':
         $result = $this->checkStartDateEvent($referenceDate, $adjustUnit, $adjustInterval);
         break;
@@ -315,9 +340,11 @@ class CRM_MembershipExtras_Hook_Alter_CalculatedMembershipStatus {
         case 'month':
           $interval = "P{$intervalAbsoluteValue}M";
           break;
+
         case 'day':
           $interval = "P{$intervalAbsoluteValue}D";
           break;
+
         case 'year':
           $interval = "P{$intervalAbsoluteValue}Y";
           break;
@@ -325,7 +352,8 @@ class CRM_MembershipExtras_Hook_Alter_CalculatedMembershipStatus {
 
       if ($adjustInterval >= 0) {
         $referenceDate->add(new DateInterval($interval));
-      } else {
+      }
+      else {
         $referenceDate->sub(new DateInterval($interval));
       }
     }
@@ -362,9 +390,11 @@ class CRM_MembershipExtras_Hook_Alter_CalculatedMembershipStatus {
         case 'month':
           $interval = "P{$intervalAbsoluteValue}M";
           break;
+
         case 'day':
           $interval = "P{$intervalAbsoluteValue}D";
           break;
+
         case 'year':
           $interval = "P{$intervalAbsoluteValue}Y";
           break;
@@ -377,7 +407,8 @@ class CRM_MembershipExtras_Hook_Alter_CalculatedMembershipStatus {
        */
       if ($adjustInterval >= 0) {
         $referenceDate->sub(new DateInterval($interval));
-      } else {
+      }
+      else {
         $referenceDate->add(new DateInterval($interval));
       }
     }
