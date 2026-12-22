@@ -1,5 +1,8 @@
 <?php
 
+use CRM_MembershipExtras_Service_CancelledMembershipStatus as CancelledMembershipStatus;
+use CRM_MembershipExtras_Service_InheritedMemberships as InheritedMemberships;
+
 /**
  * Post processes membership payments after cretion or update.
  */
@@ -107,11 +110,34 @@ class CRM_MembershipExtras_Hook_Post_MembershipPayment {
       $mem = new CRM_Member_DAO_Membership();
       $mem->id = $this->membershipPayment->membership_id;
       $mem->find(TRUE);
+      $wasCancelled = CancelledMembershipStatus::includes((int) $mem->status_id);
       $mem->status_id = $newMembershipStatus['id'];
       $mem->save();
 
-      // Update Related Memberships Statuses
-      CRM_Member_BAO_Membership::updateRelatedMemberships($mem->id, ['status_id' => $mem->status_id]);
+      $this->updateInheritedMembershipStatuses((int) $mem->id, (int) $mem->status_id, $wasCancelled);
+    }
+  }
+
+  /**
+   * Gives the inherited memberships the new status of the main one.
+   *
+   * @param int $membershipID
+   * @param int $statusID
+   * @param bool $wasCancelled
+   *   Was the main membership cancelled before it got this status?
+   */
+  private function updateInheritedMembershipStatuses(int $membershipID, int $statusID, bool $wasCancelled): void {
+    if ($wasCancelled) {
+      // The inherited ones were cancelled with it, so they come back with it.
+      CRM_Member_BAO_Membership::updateRelatedMemberships($membershipID, ['status_id' => $statusID]);
+      return;
+    }
+
+    foreach (InheritedMemberships::getLiveIDs($membershipID) as $inheritedMembershipID) {
+      $inheritedMembership = new CRM_Member_DAO_Membership();
+      $inheritedMembership->id = $inheritedMembershipID;
+      $inheritedMembership->status_id = $statusID;
+      $inheritedMembership->save();
     }
   }
 
