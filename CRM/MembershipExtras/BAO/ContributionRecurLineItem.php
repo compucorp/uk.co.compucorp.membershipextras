@@ -55,7 +55,8 @@ class CRM_MembershipExtras_BAO_ContributionRecurLineItem extends CRM_MembershipE
    * old period and adds new ones, but only for what renews. What doesn't renew
    * keeps its ended line, so is_removed alone doesn't tell that it has left the
    * plan. Neither does the end date, because the lines of a cancelled plan have
-   * one too.
+   * one too. That can even be before their own start date, when a plan that was
+   * renewed early is cancelled before the new period starts.
    *
    * @param string $alias
    *   The alias of membershipextras_subscription_line in the query.
@@ -66,6 +67,7 @@ class CRM_MembershipExtras_BAO_ContributionRecurLineItem extends CRM_MembershipE
        WHERE newer.contribution_recur_id = {$alias}.contribution_recur_id
          AND newer.is_removed = 0
          AND newer.start_date > {$alias}.end_date
+         AND newer.start_date > {$alias}.start_date
     )";
   }
 
