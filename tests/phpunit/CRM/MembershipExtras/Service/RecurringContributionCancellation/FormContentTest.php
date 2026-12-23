@@ -252,19 +252,6 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     return [['Cancelled'], ['Deceased']];
   }
 
-  public function testNoMembershipRowsForAnOldPeriod(): void {
-    [$oldPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
-
-    $this->assertSame([], $this->getContent($oldPlanID)->getMemberships());
-  }
-
-  public function testNoMembershipRowsForADonation(): void {
-    $this->assertSame([], $this->getContent($this->createRecurringContribution($this->createContact()))->getMemberships());
-  }
-
-  public function testReasonQuestionForAPlan(): void {
-    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
-
   /**
    * The member's own membership has the same type, so the type is not enough.
    */
@@ -278,6 +265,19 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertSame(['The Corporate Member (Tom Smith, inherited) membership is already Cancelled. It will not be changed.'], $content->getEndedMembershipNotices());
     $this->assertContains('Corporate Member (Tom Smith, inherited) membership already Cancelled, will not be changed', $this->getConfirmLines($content));
   }
+
+  public function testNoMembershipRowsForAnOldPeriod(): void {
+    [$oldPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+
+    $this->assertSame([], $this->getContent($oldPlanID)->getMemberships());
+  }
+
+  public function testNoMembershipRowsForADonation(): void {
+    $this->assertSame([], $this->getContent($this->createRecurringContribution($this->createContact()))->getMemberships());
+  }
+
+  public function testReasonQuestionForAPlan(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
 
     $question = $this->getContent($planID)->getReasonQuestion();
 
@@ -390,6 +390,14 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertSame(4, $question['count']);
   }
 
+  public function testInstalmentsQuestionCountsSeveralDueInstalments(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->keepPending($planID, 2);
+    $this->setDueDates($planID, ['2026-01-01', '2026-02-01']);
+
+    $this->assertStringEndsWith('2 were due before today.', $this->getContent($planID)->getInstalmentsQuestion()['count_line']);
+  }
+
   public function testInstalmentWithoutADueDateIsNotCountedAsDue(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $this->keepPending($planID, 1);
@@ -427,8 +435,9 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
   /**
    * @dataProvider provideLeaveNotes
    */
-  public function testLeaveNoteOnAnOldPeriod(string $provider, string $expected): void {
+  public function testLeaveNoteOnAnOldPeriod(string $provider, int $unpaid, string $expected): void {
     [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->keepPending($oldPlanID, $unpaid);
     $this->useMandate($provider, [$oldPlanID, $newPlanID]);
 
     $this->assertSame($expected, $this->getContent($oldPlanID)->getInstalmentsQuestion()['leave_note']);
@@ -436,8 +445,10 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
 
   public function provideLeaveNotes(): array {
     return [
-      'GoCardless' => ['gocardless', 'These instalments stay Pending, but GoCardless will no longer collect them, apart from any already submitted.'],
-      'Manual Direct Debit' => ['manual_direct_debit', 'These instalments stay Pending, but you can no longer add them to a Direct Debit batch. Instalments already in a batch need to be removed manually.'],
+      'GoCardless' => ['gocardless', 2, 'These instalments stay Pending, but GoCardless will no longer collect them, apart from any already submitted.'],
+      'GoCardless, one instalment' => ['gocardless', 1, 'This instalment stays Pending, but GoCardless will no longer collect it, unless it was already submitted.'],
+      'Manual Direct Debit' => ['manual_direct_debit', 2, 'These instalments stay Pending, but you can no longer add them to a Direct Debit batch. Instalments already in a batch need to be removed manually.'],
+      'Manual Direct Debit, one instalment' => ['manual_direct_debit', 1, 'This instalment stays Pending, but you can no longer add it to a Direct Debit batch. If it is already in a batch, it needs to be removed manually.'],
     ];
   }
 
@@ -509,6 +520,51 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
       '1 unpaid instalment left open (' . CRM_Utils_Money::format(10) . '), no longer collected by GoCardless',
       'Activity recorded on Jane Smith',
     ], $this->getConfirmLines($this->getContent($oldPlanID), ['instalments' => 'leave']));
+  }
+
+  public function testConfirmLinesForAnOldPeriodOnManualDirectDebit(): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->keepPending($oldPlanID, 2);
+    $this->useMandate('manual_direct_debit', [$oldPlanID, $newPlanID]);
+
+    $lines = $this->getConfirmLines($this->getContent($oldPlanID), ['instalments' => 'leave']);
+
+    $this->assertContains('Mandate not changed', $lines);
+    $this->assertContains('2 unpaid instalments left open (' . CRM_Utils_Money::format(20) . '), can no longer be added to a Direct Debit batch', $lines);
+  }
+
+  /**
+   * @dataProvider provideMandateLines
+   */
+  public function testConfirmLineForTheMandate(string $provider, bool $isShared, bool $hasSubscription, string $expected): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $donationID = $this->createRecurringContribution($this->createContact());
+    $this->useMandate($provider, $isShared ? [$planID, $donationID] : [$planID]);
+    $this->usage['has_subscription'] = $hasSubscription;
+
+    $this->assertSame(str_replace('{other}', $donationID, $expected), $this->getConfirmLines($this->getContent($planID))[1]);
+  }
+
+  public function provideMandateLines(): array {
+    return [
+      'GoCardless' => ['gocardless', FALSE, FALSE, 'GoCardless mandate cancelled'],
+      'GoCardless, with a subscription' => ['gocardless', FALSE, TRUE, 'GoCardless mandate cancelled'],
+      'GoCardless, shared' => ['gocardless', TRUE, FALSE, 'GoCardless mandate left active, still used by donation #{other}'],
+      'GoCardless, shared, with a subscription' => ['gocardless', TRUE, TRUE, 'GoCardless subscription cancelled. Mandate left active, still used by donation #{other}'],
+      'Manual Direct Debit' => ['manual_direct_debit', FALSE, FALSE, 'Mandate set to 0C, ready for the next cancellations batch'],
+      'Manual Direct Debit, shared' => ['manual_direct_debit', TRUE, FALSE, 'Mandate left active, still used by donation #{other}'],
+    ];
+  }
+
+  public function testConfirmLinesForARecurringContributionWithAMembership(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $recurID = $this->createRecurringContribution($this->createContact());
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = {$recurID} WHERE id = {$this->getMembershipIDsOnPlan($planID)[0]}");
+
+    $lines = $this->getConfirmLines($this->getContent($recurID), ['reason' => 'pay_another_way']);
+
+    $this->assertSame("Recurring contribution #{$recurID} set to Cancelled, auto-renew off", $lines[0]);
+    $this->assertContains('Membership detached from the recurring contribution, status and dates unchanged', $lines);
   }
 
   public function testConfirmLinesNameEveryContactOfThePlan(): void {
