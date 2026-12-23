@@ -193,6 +193,21 @@ trait CRM_MembershipExtras_Service_RecurringContributionCancellation_Cancellatio
   }
 
   /**
+   * @return int
+   *   A payment processor that Membership Extras doesn't collect with itself.
+   */
+  private function createPaymentProvider(): int {
+    return (int) civicrm_api3('PaymentProcessor', 'create', [
+      'name' => 'Not Manual',
+      'payment_processor_type_id' => 'Dummy',
+      'class_name' => 'Payment_Dummy',
+      'financial_account_id' => $this->getFinancialAccountID('Deposit Bank Account'),
+      'is_recur' => 1,
+      'domain_id' => 1,
+    ])['id'];
+  }
+
+  /**
    * Creates a membership of an organisation that its employee inherits.
    *
    * @return int[]
@@ -222,8 +237,16 @@ trait CRM_MembershipExtras_Service_RecurringContributionCancellation_Cancellatio
 
   /**
    * Creates a membership that is inherited from an inherited one.
+   *
+   * It needs its own relationship, or core deletes it when the owner's
+   * membership is saved.
    */
   private function createMembershipInheritedFrom(int $ownerMembershipID, int $contactID): int {
+    CRM_Core_DAO::executeQuery(
+      "INSERT INTO civicrm_relationship (contact_id_a, contact_id_b, relationship_type_id, is_active)
+       SELECT %1, m.contact_id, rt.id, 1 FROM civicrm_membership m JOIN civicrm_relationship_type rt ON rt.name_a_b = 'Employee of' WHERE m.id = %2",
+      [1 => [$contactID, 'Integer'], 2 => [$ownerMembershipID, 'Integer']]
+    );
     CRM_Core_DAO::executeQuery(
       'INSERT INTO civicrm_membership (contact_id, membership_type_id, join_date, start_date, end_date, status_id, contribution_recur_id, owner_membership_id)
        SELECT %1, membership_type_id, join_date, start_date, end_date, status_id, contribution_recur_id, id FROM civicrm_membership WHERE id = %2',

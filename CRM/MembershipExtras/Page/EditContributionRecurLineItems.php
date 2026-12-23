@@ -1,4 +1,5 @@
 <?php
+use CRM_MembershipExtras_BAO_ContributionRecurLineItem as ContributionRecurLineItem;
 use CRM_MembershipExtras_ExtensionUtil as E;
 use CRM_MembershipExtras_Service_MoneyUtilities as MoneyUtilities;
 
@@ -251,12 +252,31 @@ class CRM_MembershipExtras_Page_EditContributionRecurLineItems extends CRM_Core_
       'start_date' => ['IS NOT NULL' => 1],
     ];
 
+    // A plan with one instalment is used again every year, so the lines of its
+    // previous years have an end date. The lines of a cancelled plan get one
+    // when it is cancelled, and those of its last year still have to be shown.
     $installments = CRM_Utils_Array::value('installments', $this->contribRecur, 1);
-    if ($installments <= 1) {
+    if ($installments <= 1 && $this->isCancelled()) {
+      $conditions['id'] = ['IN' => $this->getLatestPeriodLineIDs() ?: [0]];
+    }
+    elseif ($installments <= 1) {
       $conditions['end_date'] = ['IS NULL' => 1];
     }
 
     return $this->getLineItems($conditions);
+  }
+
+  private function getLatestPeriodLineIDs(): array {
+    $lines = CRM_Core_DAO::executeQuery(
+      'SELECT sl.id FROM membershipextras_subscription_line sl WHERE sl.contribution_recur_id = %1 AND ' . ContributionRecurLineItem::getLatestPeriodCondition('sl'),
+      [1 => [$this->contribRecur['id'], 'Integer']]
+    )->fetchAll();
+
+    return array_column($lines, 'id');
+  }
+
+  private function isCancelled(): bool {
+    return CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $this->contribRecur['contribution_status_id'] ?? NULL) === 'Cancelled';
   }
 
   private function setCurrentLineItemMembershipTypes() {
