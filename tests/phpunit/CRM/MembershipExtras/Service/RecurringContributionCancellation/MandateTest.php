@@ -3,6 +3,7 @@
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationException as CancellationException;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier as Classifier;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate as Mandate;
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Wording as Wording;
 
 /**
  * @group headless
@@ -30,8 +31,15 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_MandateTest
    */
   private $cancelCalls = [];
 
+  /**
+   * What it answers for one recurring contribution, keyed by its ID.
+   *
+   * @var array[]
+   */
+  private $usageOf = [];
+
   public function hook_membershipextras_recurContributionMandateUsage($recurContribution, &$usage) {
-    $usage = $this->usage + $usage;
+    $usage = ($this->usageOf[$recurContribution['id']] ?? $this->usage) + $usage;
   }
 
   public function hook_membershipextras_preRecurContributionCancellation($recurContribution, $isPaymentPlan, &$isProcessed) {
@@ -101,6 +109,36 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_MandateTest
 
     $this->assertSame(Mandate::OUTCOME_NOT_TOUCHED, $mandate->getOutcome());
     $this->assertSame([], $this->cancelCalls);
+  }
+
+  /**
+   * GoCardless is not contacted for an old period, so its subscription goes on.
+   */
+  public function testSubscriptionOfAnOldPeriodIsNotCancelled() {
+    [$oldPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->usage = ['provider' => 'gocardless', 'has_subscription' => TRUE];
+
+    $mandate = $this->getMandate($oldPlanID);
+    $mandate->cancel();
+
+    $this->assertSame([], $this->cancelCalls);
+    $this->assertSame(Mandate::OUTCOME_NOT_TOUCHED, $mandate->getOutcome());
+    $this->assertSame('GoCardless not contacted, its subscription stays active', Wording::describeMandate($mandate));
+  }
+
+  /**
+   * The member paid by GoCardless before, and pays another way since the plan
+   * was renewed.
+   */
+  public function testSubmittedInstalmentsOfAnEarlierPeriodWithAnotherProcessor() {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->usageOf[$oldPlanID] = ['provider' => 'gocardless', 'has_mandate' => TRUE, 'used_by' => [$oldPlanID], 'submitted' => [$oldPlanID => [11, 12]]];
+
+    $mandate = $this->getMandate($newPlanID);
+
+    $this->assertSame([$oldPlanID => [11, 12]], $mandate->getSubmittedContributionIDs());
+    $this->assertSame(Mandate::OUTCOME_NONE, $mandate->getOutcome(), 'The mandate of the earlier period is not one of this plan');
+    $this->assertNull($mandate->getProvider());
   }
 
   public function testNoProcessorNeedsNoAnswer() {

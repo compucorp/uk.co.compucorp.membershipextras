@@ -20,13 +20,26 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
   private $failOnSaveOf;
 
   /**
+   * @var string|null
+   */
+  private $rollBackOnSaveOf;
+
+  /**
    * @var array
    */
   private $usage = [];
 
+  /**
+   * @var int
+   */
+  private $cancelCalls = 0;
+
   public function hook_civicrm_pre($op, $objectName, $id, &$params) {
     if ($objectName === $this->failOnSaveOf) {
       throw new CRM_Core_Exception('Could not be saved');
+    }
+    if ($objectName === $this->rollBackOnSaveOf) {
+      (new CRM_Core_Transaction())->rollback()->commit();
     }
   }
 
@@ -35,6 +48,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
   }
 
   public function hook_membershipextras_preRecurContributionCancellation($recurContribution, $isPaymentPlan, &$isProcessed) {
+    $this->cancelCalls++;
     $isProcessed = TRUE;
   }
 
@@ -129,6 +143,16 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->assertSame('Cancelled', $this->getPlan($planID)['contribution_status_id:name']);
   }
 
+  public function testUnpaidTestInstalmentsAreCancelledToo() {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution SET is_test = 1 WHERE contribution_recur_id = {$planID}");
+
+    $this->cancel($planID, new Answers());
+
+    $pendingID = CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', 'Pending');
+    $this->assertSame('0', CRM_Core_DAO::singleValueQuery("SELECT COUNT(*) FROM civicrm_contribution WHERE contribution_recur_id = {$planID} AND contribution_status_id = {$pendingID}"));
+  }
+
   public function testOnlyPendingInstalmentsAreCancelled() {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $contributionIDs = \Civi\Api4\Contribution::get(FALSE)->addWhere('contribution_recur_id', '=', $planID)->addOrderBy('id')->execute()->column('id');
@@ -212,8 +236,13 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->assertSame($nextMonth, $membership['end_date']);
   }
 
+  /**
+   * It has to be found before the mandate is cancelled, which can't be undone.
+   */
   public function testEndDateBeforeTheStartDateChangesNothing() {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET payment_processor_id = {$this->createPaymentProvider()} WHERE id = {$planID}");
+    $this->usage = ['provider' => 'gocardless', 'has_mandate' => TRUE, 'used_by' => [$planID]];
 
     try {
       $this->cancel($planID, new Answers(Answers::REASON_LEAVING, Answers::END_DATE_OTHER, '2001-01-01'));
@@ -223,6 +252,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
       $this->assertStringContainsString('Gold Member', $e->getMessage());
       $this->assertFalse($e->isStoppedByProvider());
     }
+    $this->assertSame(0, $this->cancelCalls);
     $this->assertSame('In Progress', $this->getPlan($planID)['contribution_status_id:name']);
   }
 
@@ -238,6 +268,51 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
       $this->assertNull($membership['contribution_recur_id']);
     }
     $this->assertContains($employeeID, $this->getActivity($planID)['target_contact_id']);
+  }
+
+  /**
+   * Core copies the end date too, so it could move later.
+   *
+   * @dataProvider provideEndDatesOfInheritedMemberships
+   */
+  public function testEndDateOfAnInheritedMembershipNeverMovesLater(string $ownDate, string $endDateOption, ?string $otherDate, string $expectedDate) {
+    [$planID, $membershipID, $inheritedID] = $this->createPlanWithInheritedMembership();
+    $secondLevelID = $this->createMembershipInheritedFrom($inheritedID, $this->createContact('Amy'));
+    $toDate = fn($date) => date('Y-m-d', strtotime($date));
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET end_date = '{$toDate('+6 months')}' WHERE id = {$membershipID}");
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET end_date = '{$toDate($ownDate)}' WHERE id IN ({$inheritedID}, {$secondLevelID})");
+
+    $this->cancel($planID, new Answers(Answers::REASON_LEAVING, $endDateOption, $otherDate ? $toDate($otherDate) : NULL));
+
+    foreach ([$inheritedID, $secondLevelID] as $id) {
+      $membership = $this->getMembership($id);
+      $this->assertSame($toDate($expectedDate), $membership['end_date']);
+      $this->assertSame('Cancelled', $membership['status_id:name']);
+      $this->assertTrue($membership['is_override']);
+      $this->assertNull($membership['contribution_recur_id']);
+    }
+  }
+
+  public function provideEndDatesOfInheritedMemberships(): array {
+    return [
+      'kept, ends before the main one' => ['+2 months', Answers::END_DATE_KEEP, NULL, '+2 months'],
+      'another date, after its own' => ['+2 months', Answers::END_DATE_OTHER, '+4 months', '+2 months'],
+      'another date, before its own' => ['+5 months', Answers::END_DATE_OTHER, '+4 months', '+4 months'],
+      'today' => ['+2 months', Answers::END_DATE_TODAY, NULL, 'today'],
+    ];
+  }
+
+  /**
+   * Core deletes an inherited membership when the relationship has ended.
+   */
+  public function testActivitySaysThatAnInheritedMembershipIsDeleted() {
+    [$planID, , $inheritedID, $employeeID] = $this->createPlanWithInheritedMembership();
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_relationship SET is_active = 0 WHERE contact_id_a = {$employeeID}");
+
+    $this->cancel($planID, new Answers());
+
+    $this->assertNull(CRM_Core_DAO::singleValueQuery("SELECT id FROM civicrm_membership WHERE id = {$inheritedID}"));
+    $this->assertStringContainsString("(ID {$inheritedID}) deleted by CiviCRM, because it can no longer be inherited", $this->getActivity($planID)['details']);
   }
 
   /**
@@ -375,6 +450,21 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->assertNotEmpty($contributionID);
   }
 
+  public function testMemberWithoutAPlanWillPayAnotherWay() {
+    $contactID = $this->createContact();
+    $planID = $this->createPlan($contactID, [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    $recurID = $this->createRecurringContribution($contactID);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = {$recurID} WHERE id = {$membershipID}");
+    $before = $this->getMembership($membershipID);
+
+    $this->cancel($recurID, new Answers(Answers::REASON_PAY_ANOTHER_WAY));
+
+    $this->assertSame('Cancelled', $this->getPlan($recurID)['contribution_status_id:name']);
+    $this->assertSame('The member will pay another way', $this->getPlan($recurID)['cancel_reason']);
+    $this->assertSame(array_merge($before, ['contribution_recur_id' => NULL]), $this->getMembership($membershipID));
+  }
+
   public function testDonation() {
     $contactID = $this->createContact();
     $recurID = $this->createRecurringContribution($contactID);
@@ -459,6 +549,49 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
   }
 
   /**
+   * Something can undo the changes without an error, for example another
+   * extension. Staff must not be told that it is cancelled then.
+   */
+  public function testChangesThatAreUndoneQuietlyAreAFailure() {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->rollBackOnSaveOf = 'Activity';
+
+    try {
+      $this->cancel($planID, new Answers());
+      $this->fail('It should not be cancelled');
+    }
+    catch (CancellationException $e) {
+      $this->assertStringContainsString('has failed', $e->getMessage());
+    }
+
+    $this->assertSame('In Progress', $this->getPlan($planID)['contribution_status_id:name']);
+  }
+
+  /**
+   * Two people can have the form open, and both confirm.
+   */
+  public function testCancellingTwiceChangesNothingTheSecondTime() {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    $classification = Classifier::classify($planID);
+    $mandate = new Mandate($classification);
+    $this->cancel($planID, new Answers(Answers::REASON_PAY_ANOTHER_WAY));
+    $before = $this->getMembership($membershipID);
+
+    try {
+      (new Processor($classification, $mandate, new Answers()))->process();
+      $this->fail('It should not be cancelled again');
+    }
+    catch (CancellationException $e) {
+      $this->assertSame('It is already Cancelled.', $e->getMessage());
+    }
+
+    $this->assertSame(1, $this->cancelCalls);
+    $this->assertSame($before, $this->getMembership($membershipID));
+    $this->assertSame('The member will pay another way', $this->getPlan($planID)['cancel_reason']);
+  }
+
+  /**
    * The mandate is cancelled first, and that can't be undone.
    */
   public function testFailureAfterTheProviderHasStoppedCollecting() {
@@ -528,6 +661,18 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
   public function testCancelledPlanIsNotRenewed() {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()], ['start_date' => date('Y-m-01', strtotime('-13 months'))]);
     $job = new CRM_MembershipExtras_Job_OfflineAutoRenewal_MultipleInstalmentPlan();
+    $this->assertContains($planID, $this->getPlansDueForRenewal($job));
+
+    $this->cancel($planID, new Answers(Answers::REASON_PAY_ANOTHER_WAY));
+
+    $this->assertNotContains($planID, $this->getPlansDueForRenewal($job));
+  }
+
+  public function testCancelledPaymentSchemePlanIsNotRenewed() {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()], ['start_date' => date('Y-m-01', strtotime('-13 months'))]);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_value_payment_plan_extra_attributes SET payment_scheme_id = 1 WHERE entity_id = {$planID}");
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET next_sched_contribution_date = CURDATE() WHERE id = {$planID}");
+    $job = new CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentSchemePlan();
     $this->assertContains($planID, $this->getPlansDueForRenewal($job));
 
     $this->cancel($planID, new Answers(Answers::REASON_PAY_ANOTHER_WAY));

@@ -88,6 +88,40 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ClassifierT
   }
 
   /**
+   * An annual plan can be renewed before its period ends. It still pays for all
+   * of that period.
+   */
+  public function testMembershipThatDidNotRenewIsListedUntilItsPeriodEnds() {
+    $contactID = $this->createContact();
+    $studentType = $this->createMembershipType('Student Member');
+    [$planID, $renewedID, $endingID] = $this->createRenewedAnnualPlan($contactID, $this->createMembershipType(), $studentType, '+10 days');
+    $this->assertSame([$renewedID, $endingID], Classifier::classify($planID)->getMembershipIDs());
+
+    $newPlanID = $this->createPlan($contactID, [$studentType]);
+    $this->assertSame([$endingID], $this->getMembershipIDsOnPlan($newPlanID));
+    LatestPaymentPlan::set($planID, FALSE);
+    $this->assertSame(Classification::PLAN_LATEST, Classifier::classify($planID)->getType());
+    $this->assertSame([$renewedID], Classifier::classify($planID)->getMembershipIDs(), 'The newer plan pays for it now');
+    $this->assertSame([], Classifier::classify($newPlanID)->getEarlierOpenPlanIDs());
+  }
+
+  /**
+   * Cancelling with an end date of today ends the lines of a period that has not
+   * started yet.
+   */
+  public function testLinesThatEndBeforeTheyStartStillCount() {
+    [$planID, $renewedID, $endingID] = $this->createRenewedAnnualPlan($this->createContact(), $this->createMembershipType(), $this->createMembershipType('Student Member'), '+10 days');
+    CRM_Core_DAO::executeQuery("UPDATE membershipextras_subscription_line SET end_date = CURDATE() WHERE contribution_recur_id = {$planID} AND end_date IS NULL");
+    $lines = CRM_Core_DAO::executeQuery(
+      "SELECT li.entity_id FROM membershipextras_subscription_line sl JOIN civicrm_line_item li ON li.id = sl.line_item_id
+        WHERE sl.contribution_recur_id = {$planID} AND " . CRM_MembershipExtras_BAO_ContributionRecurLineItem::getLatestPeriodCondition('sl')
+    )->fetchAll();
+
+    $this->assertEquals([['entity_id' => $renewedID]], $lines);
+    $this->assertSame([$renewedID, $endingID], Classifier::classify($planID)->getMembershipIDs());
+  }
+
+  /**
    * The membership that didn't renew is paid for by a new plan now. The two
    * plans have nothing to do with each other.
    */
@@ -119,6 +153,15 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ClassifierT
     [$planID, $membershipID, $inheritedID] = $this->createPlanWithInheritedMembership();
 
     $this->assertSame([$membershipID, $inheritedID], Classifier::classify($planID)->getMembershipIDs());
+  }
+
+  public function testInheritedMembershipsAreListedAtEveryLevel() {
+    [$planID, $membershipID, $inheritedID] = $this->createPlanWithInheritedMembership();
+    $secondLevelID = $this->createMembershipInheritedFrom($inheritedID, $this->createContact('Amy'));
+    $this->assertSame([$membershipID, $inheritedID, $secondLevelID], Classifier::classify($planID)->getMembershipIDs());
+
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET owner_membership_id = {$secondLevelID} WHERE id = {$membershipID}");
+    $this->assertSame([$membershipID, $inheritedID, $secondLevelID], Classifier::classify($planID)->getMembershipIDs(), 'Memberships that own each other');
   }
 
   public function testRecurringContributionWithAMembership() {
