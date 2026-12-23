@@ -27,13 +27,6 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
   private $recurContribution;
 
   /**
-   * ID of contact from where contributions is being cancelled.
-   *
-   * @var int
-   */
-  private $contactID;
-
-  /**
    * What kind of recurring contribution it is, and what hangs on it.
    *
    * @var \CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification
@@ -50,7 +43,6 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
    */
   public function preProcess() {
     $this->id = CRM_Utils_Request::retrieve('crid', 'Positive', $this, TRUE);
-    $this->contactID = CRM_Utils_Request::retrieve('cid', 'Positive', $this);
 
     $this->recurContribution = \Civi\Api4\ContributionRecur::get(FALSE)
       ->addSelect('contribution_status_id:label')
@@ -58,7 +50,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
       ->addWhere('is_test', 'IN', [TRUE, FALSE])
       ->execute()
       ->first();
-    if (empty($this->recurContribution)) {
+    if (!is_array($this->recurContribution)) {
       CRM_Core_Error::statusBounce(ts('Recurring contribution #%1 was not found.', [1 => $this->id]));
     }
     // The Cancel link is not offered for these, but the address can be typed.
