@@ -644,6 +644,11 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $isPlan = $this->classification->isPaymentPlan();
     $outcome = $this->mandate->getOutcome();
 
+    if ($outcome === Mandate::OUTCOME_NONE && $this->mandate->hasSubscription()) {
+      return $isPlan
+        ? ts('Cancelling this payment plan sets it to Cancelled and stops its GoCardless subscription. This cannot be undone: a cancelled payment plan cannot be reopened.')
+        : ts('Cancelling this recurring contribution sets it to Cancelled and stops its GoCardless subscription. This cannot be undone: a cancelled recurring contribution cannot be reopened.');
+    }
     if ($outcome === Mandate::OUTCOME_NONE) {
       return $isPlan
         ? ts('Cancelling this payment plan sets it to Cancelled. Nothing is sent to a payment provider. This cannot be undone: a cancelled payment plan cannot be reopened.')

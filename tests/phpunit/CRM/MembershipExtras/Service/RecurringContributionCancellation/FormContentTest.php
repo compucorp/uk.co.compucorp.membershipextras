@@ -65,6 +65,19 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertSame("Jane Smith also pays payment plan #{$planID} on this mandate, so the mandate stays active and that plan keeps collecting.", $content->getNotices()[0]['text']);
   }
 
+  /**
+   * An older donation can have a subscription and no stored mandate.
+   */
+  public function testDonationWithASubscriptionAndNoStoredMandate(): void {
+    $donationID = $this->createRecurringContribution($this->createContact());
+    $this->usage = ['provider' => 'gocardless', 'has_mandate' => FALSE, 'has_subscription' => TRUE];
+
+    $content = $this->getContent($donationID);
+
+    $this->assertSame('Cancelling this recurring contribution sets it to Cancelled and stops its GoCardless subscription. This cannot be undone: a cancelled recurring contribution cannot be reopened.', $content->getOpeningMessage()['text']);
+    $this->assertContains('GoCardless subscription cancelled', $this->getConfirmLines($content));
+  }
+
   public function testManualDirectDebitMandateThatNothingElseUses(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $this->useMandate('manual_direct_debit', [$planID]);
