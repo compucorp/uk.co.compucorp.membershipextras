@@ -21,11 +21,11 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier 
 
     $membershipIDs = self::getMembershipIDsOnPlan($recurID);
     $relatedPlans = self::getOtherPlansOfMemberships($recurID, $membershipIDs);
+    $newerPlanIDs = self::getNewerThan($recurID, $relatedPlans);
 
     // The flag alone isn't enough. It can be off on a plan that nothing has
     // replaced, for example on imported data or when the newer plan was
     // deleted. Such a plan is the only one the memberships have.
-    $newerPlanIDs = array_filter(array_keys($relatedPlans), fn($planID) => $planID > $recurID);
     if (!$isLatest && !empty($newerPlanIDs)) {
       return new Classification($recurID, Classification::PLAN_OLD, [], [], max($newerPlanIDs));
     }
@@ -35,7 +35,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier 
     return new Classification(
       $recurID,
       Classification::PLAN_LATEST,
-      self::addInheritedMemberships($membershipIDs),
+      self::addInheritedMemberships(array_merge($membershipIDs, self::getOtherMembershipIDsStillPaidFor($recurID, $membershipIDs))),
       RecurringContributionHelper::filterActive($earlierPlanIDs)
     );
   }
@@ -69,6 +69,46 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier 
   }
 
   /**
+   * Gets the memberships that a plan didn't renew, but has paid for until today
+   * or later.
+   *
+   * An annual plan can be renewed some days before its period ends. Until then
+   * it still pays for all of the old period. A membership that is on a newer
+   * plan by now is left to that plan.
+   *
+   * @return int[]
+   */
+  private static function getOtherMembershipIDsStillPaidFor(int $recurID, array $renewedMembershipIDs): array {
+    $membershipIDs = self::getIDs(
+      "SELECT m.id
+         FROM membershipextras_subscription_line sl
+         JOIN civicrm_line_item li ON li.id = sl.line_item_id AND li.entity_table = 'civicrm_membership'
+         JOIN civicrm_membership m ON m.id = li.entity_id
+        WHERE sl.contribution_recur_id = %1 AND sl.is_removed = 0 AND sl.end_date >= %2",
+      [
+        1 => [$recurID, 'Integer'],
+        2 => [CRM_Utils_Time::date('Ymd'), 'Date'],
+      ]
+    );
+
+    return array_values(array_filter(
+      array_diff($membershipIDs, $renewedMembershipIDs),
+      fn($membershipID) => empty(self::getNewerThan($recurID, self::getOtherPlansOfMemberships($recurID, [$membershipID])))
+    ));
+  }
+
+  /**
+   * @param int $recurID
+   * @param array $plans
+   *   Keyed by recurring contribution ID.
+   *
+   * @return int[]
+   */
+  private static function getNewerThan(int $recurID, array $plans): array {
+    return array_filter(array_keys($plans), fn($planID) => $planID > $recurID);
+  }
+
+  /**
    * Gets the other payment plans with a line for one of the memberships.
    *
    * @return bool[]
@@ -94,18 +134,21 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier 
   }
 
   /**
-   * Adds the memberships that other contacts inherit from these.
+   * Adds the memberships that other contacts inherit from these, at every
+   * level.
    *
    * @return int[]
    */
   private static function addInheritedMemberships(array $membershipIDs): array {
-    if (empty($membershipIDs)) {
-      return [];
+    $ownerIDs = $membershipIDs;
+    while (!empty($ownerIDs)) {
+      // Skip the ones found before, or memberships that own each other because
+      // of wrong data would keep this going forever.
+      $ownerIDs = array_values(array_diff(self::getMembershipIDsWhere('owner_membership_id', $ownerIDs), $membershipIDs));
+      $membershipIDs = array_merge($membershipIDs, $ownerIDs);
     }
 
-    $inheritedIDs = self::getMembershipIDsWhere('owner_membership_id', $membershipIDs);
-
-    return array_values(array_unique(array_merge($membershipIDs, $inheritedIDs)));
+    return $membershipIDs;
   }
 
   /**
