@@ -363,6 +363,14 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertSame(4, $question['count']);
   }
 
+  public function testInstalmentWithoutADueDateIsNotCountedAsDue(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->keepPending($planID, 1);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution SET receive_date = NULL WHERE id = {$this->getPendingIDs($planID, 1)[0]}");
+
+    $this->assertSame(sprintf('1 on this plan (%s).', CRM_Utils_Money::format(10)), $this->getContent($planID)->getInstalmentsQuestion()['count_line']);
+  }
+
   public function testInstalmentsQuestionForOneInstalment(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $this->keepPending($planID, 1);

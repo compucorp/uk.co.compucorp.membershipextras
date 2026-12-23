@@ -191,7 +191,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
         : ts('%1 on plan #%3 (%2)', $params);
       $count += count($pending);
       $amount += $planAmount;
-      $dueBeforeToday += count(array_filter($pending, fn($contribution) => substr((string) $contribution['receive_date'], 0, 10) < $today));
+      $dueBeforeToday += count(array_filter($pending, fn($contribution) => !empty($contribution['receive_date']) && substr($contribution['receive_date'], 0, 10) < $today));
     }
     if ($count === 0) {
       return NULL;
