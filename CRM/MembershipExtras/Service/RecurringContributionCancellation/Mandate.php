@@ -54,6 +54,11 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
   private $submitted;
 
   /**
+   * @var int[]
+   */
+  private $earlierPlanIDsWithSubscription = [];
+
+  /**
    * @var bool
    */
   private $isStoppedByProvider = FALSE;
@@ -67,7 +72,11 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
     // An earlier period can have another payment processor. Then only the
     // extension of that one knows what was sent for collection.
     foreach ($classification->getEarlierOpenPlanIDs() as $planID) {
-      $this->submitted += $this->getSubmittedToGoCardless($this->askWhatUsesTheMandate($this->getRecurContribution($planID)));
+      $usage = $this->askWhatUsesTheMandate($this->getRecurContribution($planID));
+      $this->submitted += $this->getSubmittedToGoCardless($usage);
+      if ($usage['has_subscription']) {
+        $this->earlierPlanIDsWithSubscription[] = $planID;
+      }
     }
   }
 
@@ -118,6 +127,20 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
    */
   public function hasSubscription(): bool {
     return (bool) $this->usage['has_subscription'];
+  }
+
+  /**
+   * Gets the earlier periods that GoCardless goes on collecting.
+   *
+   * It is only contacted for the latest period. That stops an earlier one too
+   * when both have the same mandate and it is cancelled.
+   *
+   * @return int[]
+   */
+  public function getEarlierPlanIDsStillCollected(): array {
+    $stoppedIDs = $this->getOutcome() === self::OUTCOME_CANCELLED ? array_map('intval', $this->usage['used_by']) : [];
+
+    return array_values(array_diff($this->earlierPlanIDsWithSubscription, $stoppedIDs));
   }
 
   /**

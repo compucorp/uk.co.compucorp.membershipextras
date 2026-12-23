@@ -256,6 +256,15 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->assertSame('In Progress', $this->getPlan($planID)['contribution_status_id:name']);
   }
 
+  public function testPlanWithoutAStatusCanBeCancelled() {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->setPlanStatus($planID, NULL);
+
+    $this->cancel($planID, new Answers());
+
+    $this->assertSame('Cancelled', $this->getPlan($planID)['contribution_status_id:name']);
+  }
+
   public function testInheritedMembershipFollows() {
     [$planID, $membershipID, $inheritedID, $employeeID] = $this->createPlanWithInheritedMembership();
 
@@ -271,18 +280,19 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
   }
 
   /**
-   * Core copies the end date too, so it could move later.
+   * Core copies the end date too, but each membership has its own.
    *
    * @dataProvider provideEndDatesOfInheritedMemberships
    */
-  public function testEndDateOfAnInheritedMembershipNeverMovesLater(string $ownDate, string $endDateOption, ?string $otherDate, string $expectedDate) {
+  public function testEndDateOfAnInheritedMembership(?string $ownDate, string $endDateOption, ?string $otherDate, ?string $expectedDate, ?string $mainDate = '+6 months') {
     [$planID, $membershipID, $inheritedID] = $this->createPlanWithInheritedMembership();
     $secondLevelID = $this->createMembershipInheritedFrom($inheritedID, $this->createContact('Amy'));
-    $toDate = fn($date) => date('Y-m-d', strtotime($date));
-    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET end_date = '{$toDate('+6 months')}' WHERE id = {$membershipID}");
-    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET end_date = '{$toDate($ownDate)}' WHERE id IN ({$inheritedID}, {$secondLevelID})");
+    $toDate = fn($date) => $date === NULL ? NULL : date('Y-m-d', strtotime($date));
+    foreach ([$membershipID => $mainDate, $inheritedID => $ownDate, $secondLevelID => $ownDate] as $id => $date) {
+      CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET end_date = NULLIF('{$toDate($date)}', '') WHERE id = {$id}");
+    }
 
-    $this->cancel($planID, new Answers(Answers::REASON_LEAVING, $endDateOption, $otherDate ? $toDate($otherDate) : NULL));
+    $this->cancel($planID, new Answers(Answers::REASON_LEAVING, $endDateOption, $toDate($otherDate)));
 
     foreach ([$inheritedID, $secondLevelID] as $id) {
       $membership = $this->getMembership($id);
@@ -296,6 +306,11 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
   public function provideEndDatesOfInheritedMemberships(): array {
     return [
       'kept, ends before the main one' => ['+2 months', Answers::END_DATE_KEEP, NULL, '+2 months'],
+      'kept, ends after the main one' => ['+9 months', Answers::END_DATE_KEEP, NULL, '+9 months'],
+      'kept, has no end date' => [NULL, Answers::END_DATE_KEEP, NULL, NULL],
+      'kept, the main one has no end date' => ['+2 months', Answers::END_DATE_KEEP, NULL, '+2 months', NULL],
+      'another date, after the main one' => ['+9 months', Answers::END_DATE_OTHER, '+8 months', '+8 months'],
+      'another date, has no end date' => [NULL, Answers::END_DATE_OTHER, '+8 months', '+8 months'],
       'another date, after its own' => ['+2 months', Answers::END_DATE_OTHER, '+4 months', '+2 months'],
       'another date, before its own' => ['+5 months', Answers::END_DATE_OTHER, '+4 months', '+4 months'],
       'today' => ['+2 months', Answers::END_DATE_TODAY, NULL, 'today'],
@@ -381,6 +396,15 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
 
     $this->assertSame('Cancelled', $this->getMembership($renewedID)['status_id:name']);
     $this->assertSame($before, $this->getMembership($endedID));
+  }
+
+  public function testActivitySaysThatAnEarlierSubscriptionStaysActive() {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->usage = ['provider' => 'gocardless', 'has_subscription' => TRUE];
+
+    $this->cancel($newPlanID, new Answers());
+
+    $this->assertStringContainsString("GoCardless not contacted for plan #{$oldPlanID}, its subscription stays active", $this->getActivity($newPlanID)['details']);
   }
 
   public function testInstalmentsOfAnEarlierOpenPeriodCanBeLeftOpen() {

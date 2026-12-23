@@ -41,6 +41,18 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Wording {
   }
 
   /**
+   * Names the earlier periods that GoCardless goes on collecting.
+   *
+   * @return string[]
+   */
+  public static function describeEarlierSubscriptions(Mandate $mandate): array {
+    return array_map(
+      fn($planID) => ts('GoCardless not contacted for plan #%1, its subscription stays active', [1 => $planID]),
+      $mandate->getEarlierPlanIDsStillCollected()
+    );
+  }
+
+  /**
    * Names recurring contributions, for example "plan #1301 and donation #2044".
    *
    * @param int[] $recurIDs

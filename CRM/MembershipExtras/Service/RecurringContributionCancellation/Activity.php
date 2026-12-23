@@ -53,6 +53,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Activity {
       $this->describeReason(),
       $this->describeMemberships($membershipsBefore, $membershipsAfter),
       $this->describeEarlierPlans(),
+      Wording::describeEarlierSubscriptions($this->mandate),
       $this->describeContributions($pendingContributions, $areContributionsCancelled),
       [Wording::describeMandate($this->mandate)]
     );

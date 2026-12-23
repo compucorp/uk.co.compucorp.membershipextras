@@ -122,6 +122,17 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ClassifierT
   }
 
   /**
+   * A line can be without a start date, as the column allows it.
+   */
+  public function testEndedLineWithoutAStartDateDoesNotCount() {
+    [$planID, $renewedID, $endedID] = $this->createRenewedAnnualPlan($this->createContact(), $this->createMembershipType(), $this->createMembershipType('Student Member'));
+    CRM_Core_DAO::executeQuery("UPDATE membershipextras_subscription_line SET start_date = NULL WHERE contribution_recur_id = {$planID} AND end_date IS NOT NULL");
+
+    $this->assertContains($endedID, $this->getMembershipIDsOnPlan($planID));
+    $this->assertSame([$renewedID], Classifier::classify($planID)->getMembershipIDs());
+  }
+
+  /**
    * The membership that didn't renew is paid for by a new plan now. The two
    * plans have nothing to do with each other.
    */
