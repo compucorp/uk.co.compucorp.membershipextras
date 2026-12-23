@@ -87,6 +87,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
     if ($reasonQuestion) {
       $this->addRadio('cancel_reason', $reasonQuestion['label'], Answers::getReasonLabels(), [], NULL, TRUE, $this->describeOptions('cancel_reason', $reasonQuestion['help']));
       $this->assign('reasonHelp', $reasonQuestion['help']);
+      $this->addFormRule([self::class, 'checkReason']);
     }
 
     $endDateQuestion = $this->content->getEndDateQuestion();
@@ -154,6 +155,25 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
   }
 
   /**
+   * Accepts only the two reasons.
+   *
+   * QuickForm drops an answer that it doesn't know after checking the form, so
+   * it would count as the default one, and the end date would not be checked.
+   *
+   * @param array $values
+   *
+   * @return array|true
+   */
+  public static function checkReason($values) {
+    $reason = $values['cancel_reason'] ?? '';
+    if ($reason === '' || array_key_exists($reason, Answers::getReasonLabels())) {
+      return TRUE;
+    }
+
+    return ['cancel_reason' => ts('Choose one of the reasons.')];
+  }
+
+  /**
    * Checks the end date, when the member is leaving.
    *
    * @param array $values
@@ -210,6 +230,16 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
   public function postProcess() {
     $values = $this->controller->exportValues($this->_name);
     $classification = Classifier::classify($this->id);
+    if (!empty($this->_submitValues['cancel_reason']) && !$classification->hasMemberships()) {
+      // Staff answered for the memberships, but they are no longer paid through
+      // this plan. Cancelling only this plan would not do what they asked.
+      CRM_Core_Session::setStatus(
+        ts('Nothing was changed: the memberships of #%1 have changed since you opened the form. For example, the plan has renewed. Open the form again to see what can be cancelled now.', [1 => $this->id]),
+        ts('Cancellation Failed'),
+        'error'
+      );
+      return;
+    }
     $answers = new Answers(
       $values['cancel_reason'] ?? Answers::REASON_LEAVING,
       $values['end_date_option'] ?? Answers::END_DATE_KEEP,
