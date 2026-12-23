@@ -1,6 +1,7 @@
 <?php
 
 use CRM_MembershipExtras_BAO_ContributionRecurLineItem as ContributionRecurLineItem;
+use CRM_MembershipExtras_Helper_RecurringContributionHelper as RecurringContributionHelper;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Activity as Activity;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Answers as Answers;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationException as CancellationException;
@@ -177,14 +178,25 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
    * CiviCRM shows "Auto-renew error" on a membership that points at a cancelled
    * one. Saved with SQL, as core does for this field, because saving the
    * membership would work its status out again from its dates.
+   *
+   * A membership can point at something else that is still active and is not
+   * cancelled here. It keeps that link.
    */
   private function detachMemberships(): void {
-    if ($this->classification->hasMemberships()) {
-      CRM_Core_DAO::executeQuery(
-        'UPDATE civicrm_membership SET contribution_recur_id = NULL WHERE id IN (%1)',
-        [1 => [implode(',', $this->classification->getMembershipIDs()), 'CommaSeparatedIntegers']]
-      );
+    $linkedRecurIDs = array_filter(array_map('intval', array_column($this->getMemberships(), 'contribution_recur_id')));
+    $others = array_values(array_diff($linkedRecurIDs, $this->classification->getRecurIDsToCancel()));
+    $recurIDs = array_diff($linkedRecurIDs, RecurringContributionHelper::filterActive($others));
+    if (empty($recurIDs)) {
+      return;
     }
+
+    CRM_Core_DAO::executeQuery(
+      'UPDATE civicrm_membership SET contribution_recur_id = NULL WHERE id IN (%1) AND contribution_recur_id IN (%2)',
+      [
+        1 => [implode(',', $this->classification->getMembershipIDs()), 'CommaSeparatedIntegers'],
+        2 => [implode(',', $recurIDs), 'CommaSeparatedIntegers'],
+      ]
+    );
   }
 
   private function getPendingContributions(): array {

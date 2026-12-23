@@ -104,6 +104,26 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->assertSame('The member will pay another way', $this->getPlan($planID)['cancel_reason']);
   }
 
+  /**
+   * @dataProvider provideOtherRecurringContributions
+   */
+  public function testMembershipThatPointsAtSomethingElse(string $status, bool $isLinkKept) {
+    $contactID = $this->createContact();
+    $planID = $this->createPlan($contactID, [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    $otherID = $this->createRecurringContribution($contactID);
+    $this->setPlanStatus($otherID, $status);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = {$otherID} WHERE id = {$membershipID}");
+
+    $this->cancel($planID, new Answers(Answers::REASON_PAY_ANOTHER_WAY));
+
+    $this->assertSame($isLinkKept ? $otherID : NULL, $this->getMembership($membershipID)['contribution_recur_id']);
+  }
+
+  public function provideOtherRecurringContributions(): array {
+    return ['still active' => ['In Progress', TRUE], 'already cancelled' => ['Cancelled', FALSE]];
+  }
+
   public function provideMembershipStatuses(): array {
     return ['Current' => ['Current'], 'Pending' => ['Pending'], 'Grace' => ['Grace'], 'Cancelled' => ['Cancelled']];
   }
