@@ -1,5 +1,6 @@
 <?php
 
+use CRM_MembershipExtras_BAO_ContributionRecurLineItem as ContributionRecurLineItem;
 use CRM_MembershipExtras_Helper_LatestPaymentPlan as LatestPaymentPlan;
 use CRM_MembershipExtras_Helper_RecurringContributionHelper as RecurringContributionHelper;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification as Classification;
@@ -51,8 +52,8 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier 
   /**
    * Gets the memberships on the lines of a plan.
    *
-   * A line that was removed no longer counts, and neither does a membership
-   * that was deleted.
+   * A line that was removed no longer counts, and neither does one that wasn't
+   * renewed, or a membership that was deleted.
    *
    * @return int[]
    */
@@ -62,7 +63,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier 
          FROM membershipextras_subscription_line sl
          JOIN civicrm_line_item li ON li.id = sl.line_item_id AND li.entity_table = 'civicrm_membership'
          JOIN civicrm_membership m ON m.id = li.entity_id
-        WHERE sl.contribution_recur_id = %1 AND sl.is_removed = 0",
+        WHERE sl.contribution_recur_id = %1 AND " . ContributionRecurLineItem::getLatestPeriodCondition('sl'),
       [1 => [$recurID, 'Integer']]
     );
   }
@@ -82,7 +83,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier 
       "SELECT sl.contribution_recur_id AS id
          FROM membershipextras_subscription_line sl
          JOIN civicrm_line_item li ON li.id = sl.line_item_id AND li.entity_table = 'civicrm_membership'
-        WHERE li.entity_id IN (%1) AND sl.is_removed = 0 AND sl.contribution_recur_id <> %2",
+        WHERE li.entity_id IN (%1) AND sl.contribution_recur_id <> %2 AND " . ContributionRecurLineItem::getLatestPeriodCondition('sl'),
       [
         1 => [implode(',', $membershipIDs), 'CommaSeparatedIntegers'],
         2 => [$recurID, 'Integer'],
