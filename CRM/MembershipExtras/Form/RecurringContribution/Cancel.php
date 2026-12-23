@@ -85,7 +85,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
 
     $reasonQuestion = $this->content->getReasonQuestion();
     if ($reasonQuestion) {
-      $this->addRadio('cancel_reason', $reasonQuestion['label'], Answers::getReasonLabels(), [], NULL, TRUE);
+      $this->addRadio('cancel_reason', $reasonQuestion['label'], Answers::getReasonLabels(), [], NULL, TRUE, $this->describeOptions('cancel_reason', $reasonQuestion['help']));
       $this->assign('reasonHelp', $reasonQuestion['help']);
     }
 
@@ -101,7 +101,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
 
     $instalmentsQuestion = $this->content->getInstalmentsQuestion();
     if ($instalmentsQuestion) {
-      $this->addRadio('pending_instalments', $instalmentsQuestion['label'], $instalmentsQuestion['options']);
+      $this->addRadio('pending_instalments', $instalmentsQuestion['label'], $instalmentsQuestion['options'], [], NULL, FALSE, $this->describeOptions('pending_instalments', $instalmentsQuestion['help']));
       $this->assign('instalmentsQuestion', $instalmentsQuestion);
     }
 
@@ -138,6 +138,19 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
   }
 
   /**
+   * Links the help text under each answer to its radio button, for screen
+   * readers.
+   */
+  private function describeOptions(string $question, array $help): array {
+    $attributes = [];
+    foreach (array_keys($help) as $answer) {
+      $attributes[$answer] = ['aria-describedby' => "{$question}_{$answer}_help"];
+    }
+
+    return $attributes;
+  }
+
+  /**
    * Checks the end date, when the member is leaving.
    *
    * @param array $values
@@ -160,6 +173,12 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
         if (empty($values['end_date'])) {
           return ['end_date' => ts('Choose a date.')];
         }
+        // The mandate is cancelled before anything is saved, so a date that
+        // can't be saved has to be stopped here.
+        $date = DateTime::createFromFormat('!Y-m-d', $values['end_date']);
+        if (!$date || $date->format('Y-m-d') !== $values['end_date']) {
+          return ['end_date' => ts('This is not a valid date.')];
+        }
         $error = $form->content->checkEndDate($values['end_date']);
         return $error ? ['end_date' => htmlspecialchars($error)] : TRUE;
 
@@ -173,12 +192,6 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
    */
   public function setDefaultValues() {
     return [
-        // The mandate is cancelled before anything is saved, so a date that
-        // can't be saved has to be stopped here.
-        $date = DateTime::createFromFormat('!Y-m-d', $values['end_date']);
-        if (!$date || $date->format('Y-m-d') !== $values['end_date']) {
-          return ['end_date' => ts('This is not a valid date.')];
-        }
       'cancel_reason' => Answers::REASON_LEAVING,
       'end_date_option' => Answers::END_DATE_KEEP,
       'pending_instalments' => Answers::INSTALMENTS_CANCEL,
@@ -205,9 +218,10 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
       (new Processor($classification, new Mandate($classification), $answers))->process();
     }
     catch (CancellationException $e) {
+      $reason = [1 => htmlspecialchars($e->getMessage())];
       $message = $e->isStoppedByProvider()
-        ? ts('The payment provider has stopped collecting, but nothing else was changed: %1 Cancel it again to finish.', [1 => $e->getMessage()])
-        : ts('Nothing was changed: %1', [1 => $e->getMessage()]);
+        ? ts('The payment provider has stopped collecting, but nothing else was changed: %1 Cancel it again to finish.', $reason)
+        : ts('Nothing was changed: %1', $reason);
       CRM_Core_Session::setStatus($message, ts('Cancellation Failed'), 'error');
       return;
     }
@@ -217,4 +231,3 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
   }
 
 }
-      $reason = [1 => htmlspecialchars($e->getMessage())];

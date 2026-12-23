@@ -40,7 +40,7 @@
       {foreach from=$reasonHelp key=value item=help}
         <div class="membershipextras-cancel-answer">
           {$form.cancel_reason.$value.html}
-          <div class="description">{$help|escape}</div>
+          <div class="description" id="cancel_reason_{$value}_help">{$help|escape}</div>
         </div>
       {/foreach}
     </fieldset>
@@ -52,7 +52,7 @@
         <div class="membershipextras-cancel-answer">
           {$form.end_date_option.$value.html}
           {if $value eq 'date'}{$form.end_date.html}{/if}
-          <div class="description" data-help="{$value}">{$help|escape}</div>
+          <div class="description" id="end_date_option_{$value}_help" data-help="{$value}"{if $value eq 'date'} aria-live="polite"{/if}>{$help|escape}</div>
         </div>
       {/foreach}
     </fieldset>
@@ -64,7 +64,7 @@
       {foreach from=$instalmentsQuestion.help key=value item=help}
         <div class="membershipextras-cancel-answer">
           {$form.pending_instalments.$value.html}
-          <div class="description">{$help|escape}</div>
+          <div class="description" id="pending_instalments_{$value}_help">{$help|escape}</div>
         </div>
       {/foreach}
       {if $instalmentsQuestion.leave_note}
@@ -77,7 +77,7 @@
   {/if}
   <div class="crm-section membershipextras-cancel-confirm">
     <h3>{ts}On confirm{/ts}</h3>
-    <ul>
+    <ul aria-live="polite">
       {foreach from=$confirmLines key=index item=line}
         <li data-line="{$index}"{if !$line.is_default} style="display: none;"{/if}>{$line.text|escape}</li>
       {/foreach}

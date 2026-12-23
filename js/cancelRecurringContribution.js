@@ -118,7 +118,10 @@
           hint = settings.endDate.hints.future;
         }
       }
-      $hint.text(hint);
+      // Only when it changes, or screen readers would read it out every time.
+      if ($hint.text() !== hint) {
+        $hint.text(hint);
+      }
     }
 
     /**
