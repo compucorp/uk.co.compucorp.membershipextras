@@ -164,12 +164,12 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
    *
    * Core passes the status and dates of a membership on to the ones inherited
    * from it. Each one is read again here, so an inherited one is only saved
-   * when that didn't happen. It does so for one that had already ended too, so
-   * that is put back.
+   * when that didn't happen.
    */
   private function cancelMemberships(): void {
     $newEndDate = $this->answers->getNewEndDate();
-    $endedBefore = $this->getEndedMembershipValues();
+    $before = $this->getValuesThatCoreCopies();
+    $endedIDs = array_keys(array_filter($this->getMemberships(), [$this, 'hasEnded']));
     foreach ($this->classification->getMembershipIDs() as $membershipID) {
       $membership = $this->getMemberships()[$membershipID] ?? NULL;
       if ($membership === NULL || $this->hasEnded($membership)) {
@@ -190,31 +190,43 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
       civicrm_api3('Membership', 'create', $params);
     }
 
-    $endedNow = $this->getEndedMembershipValues();
-    foreach ($endedBefore as $membershipID => $values) {
-      if (isset($endedNow[$membershipID]) && $endedNow[$membershipID] !== $values) {
-        civicrm_api3('Membership', 'create', $values + ['skipStatusCal' => 1]);
-      }
+    foreach ($this->classification->getMembershipIDs() as $membershipID) {
+      $this->undoWhatCoreCopied($membershipID, $before[$membershipID] ?? NULL, in_array($membershipID, $endedIDs, TRUE));
     }
   }
 
   /**
-   * Reads what core copies to an inherited membership.
+   * Puts back what an inherited membership should not have been given.
    *
-   * @return array[]
-   *   Of the memberships that have ended, keyed by membership ID.
+   * One that had already ended doesn't change at all. For any other one the end
+   * date must not move later, which happens when it ended before the membership
+   * that it is inherited from.
    */
-  private function getEndedMembershipValues(): array {
-    $endedIDs = array_keys(array_filter($this->getMemberships(), [$this, 'hasEnded']));
-    if (empty($endedIDs)) {
-      return [];
+  private function undoWhatCoreCopied(int $membershipID, ?array $before, bool $hadEnded): void {
+    $now = $this->getValuesThatCoreCopies()[$membershipID] ?? NULL;
+    if ($before === NULL || $now === NULL) {
+      return;
     }
 
+    $isEndDateLater = $before['end_date'] !== '' && ($now['end_date'] === '' || $now['end_date'] > $before['end_date']);
+    $values = $hadEnded ? $before : ($isEndDateLater ? ['end_date' => $before['end_date']] + $now : $now);
+    if ($values != $now) {
+      civicrm_api3('Membership', 'create', $values + ['skipStatusCal' => 1]);
+    }
+  }
+
+  /**
+   * Reads what core copies from a membership to the ones inherited from it.
+   *
+   * @return array[]
+   *   Keyed by membership ID.
+   */
+  private function getValuesThatCoreCopies(): array {
     return array_map(
       fn($values) => array_map(fn($value) => $value ?? '', $values),
       array_column(CRM_Core_DAO::executeQuery(
         'SELECT id, status_id, is_override, status_override_end_date, join_date, start_date, end_date FROM civicrm_membership WHERE id IN (%1)',
-        [1 => [implode(',', $endedIDs), 'CommaSeparatedIntegers']]
+        [1 => [implode(',', $this->classification->getMembershipIDs()) ?: 0, 'CommaSeparatedIntegers']]
       )->fetchAll(), NULL, 'id')
     );
   }
