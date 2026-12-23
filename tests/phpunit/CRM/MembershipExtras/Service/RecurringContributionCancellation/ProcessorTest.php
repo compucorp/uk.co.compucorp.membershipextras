@@ -172,6 +172,22 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->setMembershipStatus($cancelled, 'Cancelled');
     $cancelledBefore = $this->getMembership($cancelled);
 
+    $this->assertSame(
+      [date('Y-m-d'), $lastMonth, $cancelledBefore['end_date'], date('Y-m-d')],
+      array_map(fn($line) => substr($line['end_date'], 0, 10), $this->getLines($planID)),
+      'Each line ends with its membership'
+    );
+  }
+
+  public function testDeceasedMembershipIsNotChanged() {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    $this->setMembershipStatus($membershipID, 'Deceased');
+    $before = $this->getMembership($membershipID);
+
+    $this->cancel($planID, new Answers(Answers::REASON_LEAVING, Answers::END_DATE_TODAY));
+
+    $this->assertSame(['contribution_recur_id' => NULL] + $before, ['contribution_recur_id' => NULL] + $this->getMembership($membershipID));
     $this->cancel($planID, new Answers(Answers::REASON_LEAVING, Answers::END_DATE_TODAY));
 
     $this->assertSame(date('Y-m-d'), $this->getMembership($live)['end_date']);
@@ -224,6 +240,37 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->cancel($planID, new Answers(Answers::REASON_LEAVING, Answers::END_DATE_TODAY));
 
     foreach ([$membershipID, $inheritedID] as $id) {
+  /**
+   * Core copies the status and dates of a membership to the inherited ones when
+   * it is saved, also to one that had already ended by itself.
+   *
+   * @dataProvider provideEndedInheritedMemberships
+   */
+  public function testInheritedMembershipThatHasEndedIsNotChanged(string $status, ?string $endDate, string $endDateOption) {
+    [$planID, $membershipID, $inheritedID] = $this->createPlanWithInheritedMembership();
+    $this->setMembershipStatus($inheritedID, $status);
+    $endDate = $endDate === NULL ? 'NULL' : "'" . date('Y-m-d', strtotime($endDate)) . "'";
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET end_date = {$endDate}, join_date = '2020-01-01' WHERE id = {$inheritedID}");
+    $before = $this->getMembership($inheritedID);
+
+    $this->cancel($planID, new Answers(Answers::REASON_LEAVING, $endDateOption));
+
+    $this->assertSame('Cancelled', $this->getMembership($membershipID)['status_id:name']);
+    $this->assertSame(['contribution_recur_id' => NULL] + $before, ['contribution_recur_id' => NULL] + $this->getMembership($inheritedID));
+    $activity = $this->getActivity($planID)['details'];
+    $this->assertStringContainsString("(ID {$inheritedID}) was already {$status}, not changed", $activity);
+    $this->assertStringNotContainsString("(ID {$inheritedID}) changed from", $activity);
+  }
+
+  public function provideEndedInheritedMemberships(): array {
+    return [
+      'ended earlier' => ['Cancelled', '-10 days', Answers::END_DATE_KEEP],
+      'ends later than the new end date' => ['Cancelled', '+2 months', Answers::END_DATE_TODAY],
+      'no end date' => ['Cancelled', NULL, Answers::END_DATE_KEEP],
+      'deceased' => ['Deceased', '-10 days', Answers::END_DATE_KEEP],
+    ];
+  }
+
       $membership = $this->getMembership($id);
       $this->assertSame('Cancelled', $membership['status_id:name']);
       $this->assertSame(date('Y-m-d'), $membership['end_date']);

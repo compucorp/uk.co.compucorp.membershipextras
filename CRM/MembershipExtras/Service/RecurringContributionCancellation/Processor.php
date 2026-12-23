@@ -147,7 +147,8 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
    *
    * Core passes the status and dates of a membership on to the ones inherited
    * from it. Each one is read again here, so an inherited one is only saved
-   * when that didn't happen.
+   * when that didn't happen. It does so for one that had already ended too, so
+   * that is put back.
    */
   private function cancelMemberships(): void {
     $newEndDate = $this->answers->getNewEndDate();
@@ -168,6 +169,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
       if ($newEndDate !== NULL && (empty($membership['end_date']) || $membership['end_date'] > $newEndDate)) {
         $params['end_date'] = $newEndDate;
       }
+    $endedBefore = $this->getEndedMembershipValues();
       civicrm_api3('Membership', 'create', $params);
     }
   }
@@ -187,6 +189,34 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
     $others = array_values(array_diff($linkedRecurIDs, $this->classification->getRecurIDsToCancel()));
     $recurIDs = array_diff($linkedRecurIDs, RecurringContributionHelper::filterActive($others));
     if (empty($recurIDs)) {
+
+    $endedNow = $this->getEndedMembershipValues();
+    foreach ($endedBefore as $membershipID => $values) {
+      if (isset($endedNow[$membershipID]) && $endedNow[$membershipID] !== $values) {
+        civicrm_api3('Membership', 'create', $values + ['skipStatusCal' => 1]);
+      }
+    }
+  }
+
+  /**
+   * Reads what core copies to an inherited membership.
+   *
+   * @return array[]
+   *   Of the memberships that have ended, keyed by membership ID.
+   */
+  private function getEndedMembershipValues(): array {
+    $endedIDs = array_keys(array_filter($this->getMemberships(), [$this, 'hasEnded']));
+    if (empty($endedIDs)) {
+      return [];
+    }
+
+    return array_map(
+      fn($values) => array_map(fn($value) => $value ?? '', $values),
+      array_column(CRM_Core_DAO::executeQuery(
+        'SELECT id, status_id, is_override, status_override_end_date, join_date, start_date, end_date FROM civicrm_membership WHERE id IN (%1)',
+        [1 => [implode(',', $endedIDs), 'CommaSeparatedIntegers']]
+      )->fetchAll(), NULL, 'id')
+    );
       return;
     }
 
