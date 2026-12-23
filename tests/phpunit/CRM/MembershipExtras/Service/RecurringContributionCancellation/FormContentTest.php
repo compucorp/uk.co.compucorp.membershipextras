@@ -20,8 +20,15 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
    */
   private $usage = [];
 
+  /**
+   * What it says for one recurring contribution, keyed by its ID.
+   *
+   * @var array[]
+   */
+  private $usageOf = [];
+
   public function hook_membershipextras_recurContributionMandateUsage($recurContribution, &$usage) {
-    $usage = $this->usage + $usage;
+    $usage = ($this->usageOf[$recurContribution['id']] ?? $this->usage) + $usage;
   }
 
   public function testGoCardlessMandateThatNothingElseUses(): void {
@@ -201,6 +208,25 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertSame(['Earlier period still open:', "Already submitted on plan #{$oldPlanID}:"], array_column($notices, 'lead'));
   }
 
+  /**
+   * The member paid by GoCardless before, and by cheque since the plan was
+   * renewed.
+   */
+  public function testEarlierPeriodOfAnotherProcessorWithAnInstalmentAlreadySubmitted(): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->usageOf[$oldPlanID] = [
+      'provider' => 'gocardless',
+      'has_mandate' => TRUE,
+      'used_by' => [$oldPlanID],
+      'submitted' => [$oldPlanID => $this->getPendingIDs($oldPlanID, 1)],
+    ];
+
+    $notices = $this->getContent($newPlanID)->getNotices();
+
+    $this->assertSame(['Earlier period still open:', "Already submitted on plan #{$oldPlanID}:"], array_column($notices, 'lead'));
+    $this->assertStringContainsString('has been sent to GoCardless and may still be collected', $notices[1]['text']);
+  }
+
   public function testManualDirectDebitHasNoSubmittedNotice(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $this->useMandate('manual_direct_debit', [$planID]);
@@ -212,13 +238,16 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
   public function testMembershipRows(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
-    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET start_date = '2026-01-01', end_date = '2026-12-31' WHERE id = {$membershipID}");
+    $graceID = $this->getStatusID('CRM_Member_BAO_Membership', 'status_id', 'Grace');
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET start_date = '2026-01-01', end_date = '2026-12-31', status_id = {$graceID} WHERE id = {$membershipID}");
 
     $rows = $this->getContent($planID)->getMemberships();
 
     $this->assertCount(1, $rows);
     $this->assertSame('Gold Member', $rows[0]['label']);
+    $this->assertSame('Grace', $rows[0]['status']);
     $this->assertSame('2026-01-01', $rows[0]['start_date']);
+    $this->assertSame(FormContent::formatDate('2026-01-01'), $rows[0]['start_date_display']);
     $this->assertSame('2026-12-31', $rows[0]['end_date']);
     $this->assertSame(FormContent::formatDate('2026-12-31'), $rows[0]['end_date_display']);
     $this->assertFalse($rows[0]['is_ended']);
@@ -276,6 +305,19 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertSame([], $this->getContent($this->createRecurringContribution($this->createContact()))->getMemberships());
   }
 
+  public function testPlanWithoutAMembershipOnItsLinesOnlyAsksAboutTheInstalments(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->removeLines($planID);
+
+    $content = $this->getContent($planID);
+
+    $this->assertSame([], $content->getMemberships());
+    $this->assertNull($content->getReasonQuestion());
+    $this->assertNull($content->getEndDateQuestion());
+    $this->assertSame(12, $content->getInstalmentsQuestion()['count']);
+    $this->assertSame([], preg_grep('/embership|Reason/', $this->getConfirmLines($content)));
+  }
+
   public function testReasonQuestionForAPlan(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
 
@@ -297,6 +339,20 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
 
     $this->assertSame('Why do you want to cancel the recurring contribution?', $question['label']);
     $this->assertStringStartsWith('Cancels the recurring contribution and', $question['help']['member_leaving']);
+  }
+
+  public function testMessagesForARecurringContributionWithAMembership(): void {
+    $contactID = $this->createContact();
+    $planID = $this->createPlan($contactID, [$this->createMembershipType()]);
+    $recurID = $this->createRecurringContribution($contactID);
+    $this->createContribution($contactID, $recurID);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = {$recurID} WHERE id = {$this->getMembershipIDsOnPlan($planID)[0]}");
+
+    $content = $this->getContent($recurID);
+
+    $this->assertSame('Cancelling this recurring contribution sets it to Cancelled. Nothing is sent to a payment provider. This cannot be undone: a cancelled recurring contribution cannot be reopened.', $content->getOpeningMessage()['text']);
+    $this->assertNull($content->getInstalmentsQuestion());
+    $this->assertNotNull($content->getEndDateQuestion());
   }
 
   public function testNoReasonQuestionForADonation(): void {
@@ -458,18 +514,31 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertNull($this->getContent($oldPlanID)->getInstalmentsQuestion()['leave_note']);
   }
 
+  /**
+   * GoCardless is not contacted for an old period, so its subscription goes on
+   * collecting.
+   */
+  public function testOldPeriodWithASubscription(): void {
+    [$oldPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->usage = ['provider' => 'gocardless', 'has_subscription' => TRUE];
+
+    $content = $this->getContent($oldPlanID);
+
+    $this->assertStringContainsString('GoCardless is not contacted', $content->getOpeningMessage()['text']);
+    $this->assertNull($content->getInstalmentsQuestion()['leave_note']);
+    $this->assertContains('GoCardless not contacted, its subscription stays active', $this->getConfirmLines($content));
+    $this->assertSame([], preg_grep('/no longer collected|subscription cancelled/', array_column($content->getConfirmLines(), 'text')));
+  }
+
   public function testPartiallyPaidAndFailedInstalmentsAreNoted(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     [$first, $second] = $this->getPendingIDs($planID, 2);
     $this->setContributionStatus($first, 'Partially paid');
     $this->setContributionStatus($second, 'Failed');
 
-    $this->assertSame([[
-      'type' => FormContent::INFO,
-      'lead' => NULL,
-      'text' => 'One Partially paid instalment and one Failed instalment will not be changed. They stay for you to deal with.',
-    ],
-    ], $this->getContent($planID)->getNotices());
+    $content = $this->getContent($planID);
+    $this->assertSame('One Partially paid instalment and one Failed instalment will not be changed. They stay for you to deal with.', $content->getNotChangedNotice());
+    $this->assertSame([], $content->getNotices(), 'It is shown under the instalments question, not at the top');
   }
 
   public function testSeveralFailedContributionsOfADonationAreNoted(): void {
@@ -478,7 +547,13 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->createContribution($contactID, $donationID, 'Failed');
     $this->createContribution($contactID, $donationID, 'Failed');
 
-    $this->assertSame('2 Failed contributions will not be changed. They stay for you to deal with.', $this->getContent($donationID)->getNotices()[0]['text']);
+    $this->assertSame('2 Failed contributions will not be changed. They stay for you to deal with.', $this->getContent($donationID)->getNotChangedNotice());
+  }
+
+  public function testNothingIsNotedWhenEverythingUnpaidIsPending(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $this->assertNull($this->getContent($planID)->getNotChangedNotice());
   }
 
   public function testConfirmLinesForTheDefaultAnswers(): void {

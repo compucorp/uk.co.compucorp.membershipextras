@@ -32,6 +32,11 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
   /**
    * @var bool
    */
+  private $hasMandate = FALSE;
+
+  /**
+   * @var bool
+   */
   private $isActivityRefused = FALSE;
 
   public function hook_civicrm_pre($op, $objectName, $id, &$params) {
@@ -48,11 +53,104 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
 
   public function hook_membershipextras_recurContributionMandateUsage($recurContribution, &$usage) {
     $usage['provider'] = $this->provider;
-    $usage['has_subscription'] = $this->provider !== NULL;
+    $usage['has_mandate'] = $this->hasMandate;
+    $usage['has_subscription'] = $this->provider === 'gocardless';
   }
 
   public function hook_membershipextras_preRecurContributionCancellation($recurContribution, $isPaymentPlan, &$isProcessed) {
     $isProcessed = $this->isProcessed;
+  }
+
+  /**
+   * @dataProvider provideTitles
+   */
+  public function testTitle(string $record, string $expected): void {
+    $contactID = $this->createContact();
+    $recurID = $record === 'plan' ? $this->createPlan($contactID, [$this->createMembershipType()]) : $this->createRecurringContribution($contactID);
+
+    $this->openForm($recurID);
+
+    $this->assertSame("{$expected} #{$recurID}", CRM_Utils_System::$title);
+  }
+
+  public function provideTitles(): array {
+    return [
+      'plan' => ['plan', 'Cancel Payment Plan'],
+      'donation' => ['donation', 'Cancel Recurring Contribution'],
+    ];
+  }
+
+  /**
+   * @dataProvider providePermissions
+   */
+  public function testBothPermissionsAreNeeded(array $permissions, bool $isAllowed): void {
+    CRM_Core_Menu::store(FALSE);
+    $item = CRM_Core_Menu::get('civicrm/recurring-contribution/cancel');
+    CRM_Core_Config::singleton()->userPermissionClass->permissions = $permissions;
+
+    $this->assertSame($isAllowed, (bool) CRM_Core_Permission::checkMenuItem($item));
+  }
+
+  public function providePermissions(): array {
+    return [
+      'both' => [['access CiviCRM', 'edit contributions', 'edit memberships'], TRUE],
+      'only contributions' => [['access CiviCRM', 'edit contributions'], FALSE],
+      'only memberships' => [['access CiviCRM', 'edit memberships'], FALSE],
+    ];
+  }
+
+  /**
+   * The whole page, as staff see it.
+   */
+  public function testPageShowsEverythingInOrder(): void {
+    [$planID, , , $employeeID] = $this->createPlanWithInheritedMembership();
+    $statusID = $this->getStatusID('CRM_Contribute_BAO_Contribution', 'contribution_status_id', 'Failed');
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution SET contribution_status_id = {$statusID} WHERE contribution_recur_id = {$planID} ORDER BY id LIMIT 1");
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contact SET display_name = 'Tom <b>& Co</b>' WHERE id = {$employeeID}");
+
+    $page = $this->getPage($this->openForm($planID));
+
+    $previous = 0;
+    $texts = [
+      'Cancelling this payment plan sets it to Cancelled. Nothing is sent to a payment provider.',
+      'Linked memberships',
+      'Corporate Member</td>',
+      'Corporate Member (Tom &lt;b&gt;&amp; Co&lt;/b&gt;, inherited)</td>',
+      'Why do you want to cancel the plan?',
+      'The member is leaving',
+      'The member will pay another way',
+      'When should the memberships end?',
+      'Keep the current end dates',
+      'What would you like to do with the unpaid instalments?',
+      '11 on this plan',
+      'One Failed instalment will not be changed. It stays for you to deal with.',
+      'On confirm',
+      "Plan #{$planID} set to Cancelled, auto-renew off",
+      '2 memberships (1 on another contact) set to Cancelled',
+      'Activity recorded on Acme and Tom &lt;b&gt;&amp; Co&lt;/b&gt;',
+      'Cancel payment plan',
+    ];
+    foreach ($texts as $text) {
+      $position = strpos($page, $text, $previous);
+      $this->assertNotFalse($position, "'{$text}' is not on the page, or not in this place");
+      $previous = $position;
+    }
+    $this->assertStringNotContainsString('<b>& Co', $page);
+    $this->assertMatchesRegularExpression('~<li [^>]*style="display: none;">Reason recorded: The member will pay another way</li>~', $page);
+  }
+
+  public function testPageOfAnOldPeriod(): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->provider = 'manual_direct_debit';
+    $this->hasMandate = TRUE;
+
+    $page = $this->getPage($this->openForm($oldPlanID));
+
+    $this->assertStringContainsString("The memberships are now paid through plan #{$newPlanID}, which is not affected.", $page);
+    $this->assertMatchesRegularExpression('~<div class="help membershipextras-cancel-leave-note">.*These instalments stay Pending, but you can no longer add them to a Direct Debit batch~s', $page);
+    foreach (['Linked memberships', 'Why do you want', 'When should the membership', 'messages warning'] as $text) {
+      $this->assertStringNotContainsString($text, $page);
+    }
   }
 
   public function tearDown(): void {
@@ -67,8 +165,11 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $recurID = $this->createRecurringContribution($this->createContact());
     $this->setPlanStatus($recurID, $status);
 
-    $this->expectException(CRM_Core_Exception_PrematureExitException::class);
-    $this->openForm($recurID);
+    $this->assertSame("Recurring contribution #{$recurID} is {$status}, so it cannot be cancelled.", $this->getRefusal($recurID));
+  }
+
+  public function testRecordThatDoesNotExistIsRefused(): void {
+    $this->assertSame('Recurring contribution #999999 was not found.', $this->getRefusal(999999));
   }
 
   public function provideInactiveStatuses(): array {
@@ -86,8 +187,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $this->usePaymentProvider($planID);
 
-    $this->expectException(CRM_Core_Exception_PrematureExitException::class);
-    $this->openForm($planID);
+    $this->assertStringEndsWith('the extension of its payment processor does not support it.', $this->getRefusal($planID));
   }
 
   public function testSubmittingCancelsThePlan(): void {
@@ -100,6 +200,38 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $this->assertSame('Cancelled', $this->getMembershipStatus($membershipID));
     $this->assertSame(['Cancelled' => 12], $this->countContributions($planID));
     $this->assertSame('success', $this->getLastStatus()['type']);
+  }
+
+  /**
+   * For example, the job has renewed the plan while the form was open. Then it
+   * is an old period, and cancelling it would leave the memberships alone.
+   */
+  public function testNothingChangesWhenTheMembershipsHaveMovedToANewerPlan(): void {
+    $contactID = $this->createContact();
+    $type = $this->createMembershipType();
+    $planID = $this->createPlan($contactID, [$type]);
+    $wrapper = $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'pending_instalments' => 'cancel'], FormWrapper::VALIDATED);
+    $this->createPlan($contactID, [$type]);
+    CRM_MembershipExtras_Helper_LatestPaymentPlan::set($planID, FALSE);
+
+    $wrapper->postProcess();
+
+    $this->assertSame('In Progress', $this->getRecurStatus($planID));
+    $this->assertSame(['Pending' => 12], $this->countContributions($planID));
+    $status = $this->getLastStatus();
+    $this->assertSame('error', $status['type']);
+    $this->assertStringStartsWith("Nothing was changed: the memberships of #{$planID} have changed since you opened the form.", $status['text']);
+  }
+
+  public function testNothingChangesWhenAColleagueWasFirst(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $wrapper = $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'pending_instalments' => 'cancel'], FormWrapper::VALIDATED);
+    $this->setPlanStatus($planID, 'Cancelled');
+
+    $wrapper->postProcess();
+
+    $this->assertSame(['Pending' => 12], $this->countContributions($planID));
+    $this->assertSame('Nothing was changed: It is already Cancelled.', $this->getLastStatus()['text']);
   }
 
   public function testNothingChangesWhenTheProviderRefuses(): void {
@@ -151,6 +283,14 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $errors = $this->openForm($planID, ['cancel_reason' => ''], FormWrapper::VALIDATED)->getValidationOutput();
 
     $this->assertArrayHasKey('cancel_reason', $errors);
+  }
+
+  public function testUnknownReasonIsAnError(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $errors = $this->openForm($planID, ['cancel_reason' => 'something_else'], FormWrapper::VALIDATED)->getValidationOutput();
+
+    $this->assertSame(['cancel_reason' => 'Choose one of the reasons.'], $errors);
   }
 
   public function testPayingAnotherWayDetachesTheMemberships(): void {
@@ -320,6 +460,33 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
       'crid' => $recurID,
       'cid' => $contactID,
     ])->processForm($state);
+  }
+
+  /**
+   * Opens a form that can't be opened, and gets the message shown instead.
+   */
+  private function getRefusal(int $recurID): string {
+    try {
+      $this->openForm($recurID);
+    }
+    catch (CRM_Core_Exception_PrematureExitException $e) {
+      return $this->getLastStatus()['text'];
+    }
+
+    $this->fail('The form should not open');
+  }
+
+  /**
+   * Gets the HTML of the form, with runs of white space made one space.
+   */
+  private function getPage(FormWrapper $wrapper): string {
+    $smarty = CRM_Core_Smarty::singleton();
+    $smarty->pushScope($wrapper->getTemplateVariables() + ['form' => NULL]);
+    $smarty->assign('form', $this->getForm($wrapper)->toSmarty());
+    $page = $smarty->fetch('CRM/MembershipExtras/Form/RecurringContribution/Cancel.tpl');
+    $smarty->popScope();
+
+    return preg_replace('/\s+/', ' ', $page);
   }
 
   /**
