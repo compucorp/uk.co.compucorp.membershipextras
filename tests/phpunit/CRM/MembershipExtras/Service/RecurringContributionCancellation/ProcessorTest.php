@@ -517,28 +517,31 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
       'start_date' => date('Y-m-d', strtotime('-1 year')),
       'end_date' => date('Y-m-d', strtotime('-1 day')),
     ]);
+    $job = new CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlan();
+    $this->assertContains($planID, $this->getPlansDueForRenewal($job));
+
     $this->cancel($planID, new Answers(Answers::REASON_PAY_ANOTHER_WAY));
 
-    (new CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlan())->run();
-
-    $this->assertCount(1, $this->getLines($planID));
-    $this->assertSame(['Cancelled' => 1], $this->countContributions($planID));
+    $this->assertNotContains($planID, $this->getPlansDueForRenewal($job));
   }
 
   public function testCancelledPlanIsNotRenewed() {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()], ['start_date' => date('Y-m-01', strtotime('-13 months'))]);
-    $this->assertContains($planID, $this->getPlansDueForRenewal());
+    $job = new CRM_MembershipExtras_Job_OfflineAutoRenewal_MultipleInstalmentPlan();
+    $this->assertContains($planID, $this->getPlansDueForRenewal($job));
 
     $this->cancel($planID, new Answers(Answers::REASON_PAY_ANOTHER_WAY));
 
-    $this->assertNotContains($planID, $this->getPlansDueForRenewal());
+    $this->assertNotContains($planID, $this->getPlansDueForRenewal($job));
   }
 
   /**
+   * Gets the plans that a renewal job would renew, without running the job. Its
+   * queue locks tables, which commits the data of the test.
+   *
    * @return int[]
    */
-  private function getPlansDueForRenewal(): array {
-    $job = new CRM_MembershipExtras_Job_OfflineAutoRenewal_MultipleInstalmentPlan();
+  private function getPlansDueForRenewal(CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan $job): array {
     $method = new ReflectionMethod($job, 'getRecurringContributions');
     $method->setAccessible(TRUE);
 
