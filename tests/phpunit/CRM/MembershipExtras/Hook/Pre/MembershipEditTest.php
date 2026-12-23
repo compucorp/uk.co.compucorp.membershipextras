@@ -368,6 +368,60 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEditTest extends BaseHeadlessTest 
   }
 
   /**
+   * The plan that the membership is linked to counts, not a later one that once
+   * had it on a line.
+   */
+  public function testStartDateIsPutBackWhenTheLinkedPlanIsNotTheCancelledOne() {
+    [$membershipID, $linkedPlanID] = $this->createMembershipOnPlan();
+    $laterPlanID = $this->renewPlan($linkedPlanID, $membershipID);
+    $this->setPlanStatus($linkedPlanID, 'In Progress');
+    $this->setPlanStatus($laterPlanID, 'Cancelled');
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = {$linkedPlanID} WHERE id = {$membershipID}");
+
+    $this->assertStartDateAfterSaving($this->getMembership($membershipID)['start_date'], $membershipID, '2027-02-01');
+  }
+
+  /**
+   * An inherited membership has no line of its own.
+   */
+  public function testStartDateIsKeptAsEnteredForAMembershipWithoutALine() {
+    [$membershipID, $planID] = $this->createMembershipOnPlan();
+    CRM_Core_DAO::executeQuery(
+      'INSERT INTO civicrm_membership (contact_id, membership_type_id, join_date, start_date, end_date, status_id, contribution_recur_id)
+       SELECT contact_id, membership_type_id, join_date, start_date, end_date, status_id, contribution_recur_id FROM civicrm_membership WHERE id = %1',
+      [1 => [$membershipID, 'Integer']]
+    );
+    $membershipWithoutLineID = (int) CRM_Core_DAO::singleValueQuery('SELECT LAST_INSERT_ID()');
+    $this->setPlanStatus($planID, 'Cancelled');
+
+    $this->assertStartDateAfterSaving('2027-02-01', $membershipWithoutLineID, '2027-02-01');
+  }
+
+  /**
+   * Another record can have the same ID as the membership.
+   */
+  public function testLineOfSomethingElseWithTheSameIDDoesNotCount() {
+    [$membershipID, $planID] = $this->createMembershipOnPlan();
+    $otherPlanID = $this->renewPlan($planID, $membershipID);
+    CRM_Core_DAO::executeQuery(
+      "UPDATE civicrm_line_item li JOIN membershipextras_subscription_line sl ON sl.line_item_id = li.id SET li.entity_table = 'civicrm_contribution' WHERE sl.contribution_recur_id = %1",
+      [1 => [$otherPlanID, 'Integer']]
+    );
+    $this->setPlanStatus($planID, 'In Progress');
+    $this->setPlanStatus($otherPlanID, 'Cancelled');
+    $this->detachMembership($membershipID);
+
+    $this->assertStartDateAfterSaving($this->getMembership($membershipID)['start_date'], $membershipID, '2027-02-01');
+  }
+
+  public function testStartDateIsPutBackOnAPlanWithoutAPaymentProcessor() {
+    [$membershipID, $planID] = $this->createMembershipOnPlan();
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET payment_processor_id = NULL WHERE id = {$planID}");
+
+    $this->assertStartDateAfterSaving($this->getMembership($membershipID)['start_date'], $membershipID, '2027-02-01');
+  }
+
+  /**
    * @dataProvider getPlanStatusesThatProtectTheStartDate
    */
   public function testStartDateIsPutBackWhileThePlanIsNotCancelled(string $status) {

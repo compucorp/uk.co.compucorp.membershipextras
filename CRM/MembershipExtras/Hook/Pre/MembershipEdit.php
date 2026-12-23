@@ -207,7 +207,7 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
       'id' => $recContributionID,
     ])['values'][0];
 
-    $isSupportedPaymentProcessor = SupportedPaymentProcessors::isSupportedPaymentProcessor($recurringContribution['payment_processor_id']);
+    $isSupportedPaymentProcessor = SupportedPaymentProcessors::isSupportedPaymentProcessor($recurringContribution['payment_processor_id'] ?? NULL);
     if ($isSupportedPaymentProcessor) {
       return TRUE;
     }
