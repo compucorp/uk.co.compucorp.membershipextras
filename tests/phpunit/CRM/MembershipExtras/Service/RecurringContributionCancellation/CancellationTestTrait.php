@@ -237,8 +237,16 @@ trait CRM_MembershipExtras_Service_RecurringContributionCancellation_Cancellatio
 
   /**
    * Creates a membership that is inherited from an inherited one.
+   *
+   * It needs its own relationship, or core deletes it when the owner's
+   * membership is saved.
    */
   private function createMembershipInheritedFrom(int $ownerMembershipID, int $contactID): int {
+    CRM_Core_DAO::executeQuery(
+      "INSERT INTO civicrm_relationship (contact_id_a, contact_id_b, relationship_type_id, is_active)
+       SELECT %1, m.contact_id, rt.id, 1 FROM civicrm_membership m JOIN civicrm_relationship_type rt ON rt.name_a_b = 'Employee of' WHERE m.id = %2",
+      [1 => [$contactID, 'Integer'], 2 => [$ownerMembershipID, 'Integer']]
+    );
     CRM_Core_DAO::executeQuery(
       'INSERT INTO civicrm_membership (contact_id, membership_type_id, join_date, start_date, end_date, status_id, contribution_recur_id, owner_membership_id)
        SELECT %1, membership_type_id, join_date, start_date, end_date, status_id, contribution_recur_id, id FROM civicrm_membership WHERE id = %2',
