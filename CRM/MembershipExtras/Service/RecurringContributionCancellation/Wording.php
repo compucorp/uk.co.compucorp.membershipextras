@@ -31,7 +31,8 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Wording {
         return $isGoCardless ? ts('GoCardless not contacted, mandate stays active') : ts('Mandate not changed');
 
       default:
-        return ts('Nothing sent to a payment provider');
+        // Older records can have a subscription and no stored mandate.
+        return $mandate->hasSubscription() ? ts('GoCardless subscription cancelled') : ts('Nothing sent to a payment provider');
     }
   }
 
