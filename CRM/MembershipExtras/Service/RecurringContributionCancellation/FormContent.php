@@ -148,11 +148,6 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
       $notices[] = ['type' => self::WARNING, 'lead' => ts('Already submitted:'), 'text' => $submitted];
     }
 
-    $notChanged = $this->describeContributionsNotChanged();
-    if ($notChanged) {
-      $notices[] = ['type' => self::INFO, 'lead' => NULL, 'text' => $notChanged];
-    }
-
     return $notices;
   }
 
@@ -577,7 +572,8 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
    * its instalments stay Pending.
    */
   private function describeLeftOpen(bool $isOne): ?string {
-    if (!$this->classification->isOldPeriod()) {
+    // A subscription goes on by itself, as GoCardless is not contacted.
+    if (!$this->classification->isOldPeriod() || $this->mandate->hasSubscription()) {
       return NULL;
     }
 
@@ -597,8 +593,11 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
 
   /**
    * Names the Partially paid and Failed contributions, which are never changed.
+   *
+   * Shown under the question about the unpaid instalments, or in its place when
+   * nothing is Pending.
    */
-  private function describeContributionsNotChanged(): ?string {
+  public function getNotChangedNotice(): ?string {
     $isPlan = $this->classification->isPaymentPlan();
     $counts = array_combine(['Partially paid', 'Failed'], $this->countContributionsNotChanged());
 
@@ -704,7 +703,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
    */
   private function describeSubmitted(int $recurID): ?string {
     $contributions = $this->submitted[$recurID] ?? [];
-    if (!$this->isGoCardless() || empty($contributions)) {
+    if (empty($contributions)) {
       return NULL;
     }
 

@@ -68,12 +68,18 @@
         </div>
       {/foreach}
       {if $instalmentsQuestion.leave_note}
-        <div class="messages warning no-popup membershipextras-cancel-leave-note">
-          <i class="crm-i fa-exclamation-triangle" aria-hidden="true"></i>
+        <div class="help membershipextras-cancel-leave-note">
+          <i class="crm-i fa-info-circle" aria-hidden="true"></i>
           {$instalmentsQuestion.leave_note|escape}
         </div>
       {/if}
     </fieldset>
+  {/if}
+  {if $notChangedNotice}
+    <div class="help membershipextras-cancel-not-changed">
+      <i class="crm-i fa-info-circle" aria-hidden="true"></i>
+      {$notChangedNotice|escape}
+    </div>
   {/if}
   <div class="crm-section membershipextras-cancel-confirm">
     <h3>{ts}On confirm{/ts}</h3>
