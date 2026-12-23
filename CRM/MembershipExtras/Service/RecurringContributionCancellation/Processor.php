@@ -185,7 +185,6 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
    * when that didn't happen.
    */
   private function cancelMemberships(): void {
-    $newEndDate = $this->answers->getNewEndDate();
     $before = $this->getValuesThatCoreCopies();
     $endedIDs = array_keys(array_filter($this->getMemberships(), [$this, 'hasEnded']));
     foreach ($this->classification->getMembershipIDs() as $membershipID) {
@@ -194,18 +193,13 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
         continue;
       }
 
-      $params = [
+      civicrm_api3('Membership', 'create', [
         'id' => $membershipID,
         'status_id' => 'Cancelled',
         'is_override' => 1,
         'status_override_end_date' => '',
-      ];
-      // Never later than it already is. Without an end date it would go on for
-      // ever, so it gets the new one.
-      if ($newEndDate !== NULL && (empty($membership['end_date']) || $membership['end_date'] > $newEndDate)) {
-        $params['end_date'] = $newEndDate;
-      }
-      civicrm_api3('Membership', 'create', $params);
+        'end_date' => $this->getEndDateAfterCancelling($membership['end_date'] ?? ''),
+      ]);
     }
 
     foreach ($this->classification->getMembershipIDs() as $membershipID) {
@@ -216,9 +210,9 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
   /**
    * Puts back what an inherited membership should not have been given.
    *
-   * One that had already ended doesn't change at all. For any other one the end
-   * date must not move later, which happens when it ended before the membership
-   * that it is inherited from.
+   * One that had already ended doesn't change at all. Any other one can have
+   * another end date than the membership that it is inherited from. The answer
+   * counts for its own date.
    */
   private function undoWhatCoreCopied(int $membershipID, ?array $before, bool $hadEnded): void {
     $now = $this->getValuesThatCoreCopies()[$membershipID] ?? NULL;
@@ -226,11 +220,25 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
       return;
     }
 
-    $isEndDateLater = $before['end_date'] !== '' && ($now['end_date'] === '' || $now['end_date'] > $before['end_date']);
-    $values = $hadEnded ? $before : ($isEndDateLater ? ['end_date' => $before['end_date']] + $now : $now);
+    $values = $hadEnded ? $before : ['end_date' => $this->getEndDateAfterCancelling($before['end_date'])] + $now;
     if ($values != $now) {
       civicrm_api3('Membership', 'create', $values + ['skipStatusCal' => 1]);
     }
+  }
+
+  /**
+   * Works out the end date of a membership that is cancelled.
+   *
+   * Never later than it already is. Without an end date it would go on for
+   * ever, so it gets the new one.
+   *
+   * @param string $endDate
+   *   The end date before, or an empty string.
+   */
+  private function getEndDateAfterCancelling(string $endDate): string {
+    $newEndDate = $this->answers->getNewEndDate();
+
+    return $newEndDate !== NULL && ($endDate === '' || $endDate > $newEndDate) ? $newEndDate : $endDate;
   }
 
   /**
