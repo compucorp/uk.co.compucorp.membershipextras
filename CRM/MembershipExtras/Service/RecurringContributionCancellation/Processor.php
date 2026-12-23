@@ -72,6 +72,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
     $transaction = new CRM_Core_Transaction(TRUE);
     self::$recurIDsBeingCancelled = $this->classification->getRecurIDsToCancel();
     try {
+      $this->checkIsStillActive();
       $membershipsBefore = $this->getMemberships();
       $this->checkEndDate($membershipsBefore);
       $this->mandate->cancel();
@@ -103,6 +104,23 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
     finally {
       $transaction->commit();
       self::$recurIDsBeingCancelled = [];
+    }
+  }
+
+  /**
+   * Stops a second cancellation of the same recurring contribution.
+   *
+   * Two people can confirm at the same time. The second one waits here until
+   * the first one is done.
+   */
+  private function checkIsStillActive(): void {
+    $statusID = CRM_Core_DAO::singleValueQuery(
+      'SELECT contribution_status_id FROM civicrm_contribution_recur WHERE id = %1 FOR UPDATE',
+      [1 => [$this->classification->getRecurID(), 'Integer']]
+    );
+    $status = CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $statusID);
+    if (in_array($status, CRM_Contribute_BAO_ContributionRecur::getInactiveStatuses(), TRUE)) {
+      throw new CancellationException(ts('It is already %1.', [1 => $status]));
     }
   }
 
