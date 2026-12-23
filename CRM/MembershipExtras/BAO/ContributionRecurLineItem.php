@@ -67,7 +67,7 @@ class CRM_MembershipExtras_BAO_ContributionRecurLineItem extends CRM_MembershipE
        WHERE newer.contribution_recur_id = {$alias}.contribution_recur_id
          AND newer.is_removed = 0
          AND newer.start_date > {$alias}.end_date
-         AND newer.start_date > {$alias}.start_date
+         AND ({$alias}.start_date IS NULL OR newer.start_date > {$alias}.start_date)
     )";
   }
 
