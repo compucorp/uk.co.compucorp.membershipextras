@@ -29,7 +29,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
   public const OUTCOME_KEPT = 'kept';
 
   /**
-   * A previous period is cancelled. The current one still uses the mandate.
+   * A previous period is cancelled, so the payment provider is not contacted.
    */
   public const OUTCOME_NOT_TOUCHED = 'not_touched';
 
@@ -49,19 +49,26 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
   private $usage;
 
   /**
+   * @var int[][]
+   */
+  private $submitted;
+
+  /**
    * @var bool
    */
   private $isStoppedByProvider = FALSE;
 
   public function __construct(Classification $classification) {
     $this->classification = $classification;
-    $this->recurContribution = \Civi\Api4\ContributionRecur::get(FALSE)
-      ->addSelect('*', 'payment_processor_id:name', 'payment_processor_id.class_name', 'custom.*')
-      ->addWhere('id', '=', $classification->getRecurID())
-      ->execute()
-      ->single();
-    $this->recurContribution['also_cancelling'] = $classification->getEarlierOpenPlanIDs();
-    $this->usage = $this->askWhatUsesTheMandate();
+    $this->recurContribution = $this->getRecurContribution($classification->getRecurID(), $classification->getEarlierOpenPlanIDs());
+    $this->usage = $this->askWhatUsesTheMandate($this->recurContribution);
+    $this->submitted = $this->getSubmittedToGoCardless($this->usage);
+
+    // An earlier period can have another payment processor. Then only the
+    // extension of that one knows what was sent for collection.
+    foreach ($classification->getEarlierOpenPlanIDs() as $planID) {
+      $this->submitted += $this->getSubmittedToGoCardless($this->askWhatUsesTheMandate($this->getRecurContribution($planID)));
+    }
   }
 
   /**
@@ -71,11 +78,11 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
    *   One of the OUTCOME constants.
    */
   public function getOutcome(): string {
+    if ($this->classification->isOldPeriod()) {
+      return $this->usage['has_mandate'] || $this->hasSubscription() ? self::OUTCOME_NOT_TOUCHED : self::OUTCOME_NONE;
+    }
     if (!$this->usage['has_mandate']) {
       return self::OUTCOME_NONE;
-    }
-    if ($this->classification->isOldPeriod()) {
-      return self::OUTCOME_NOT_TOUCHED;
     }
 
     return $this->getSharedWith() ? self::OUTCOME_KEPT : self::OUTCOME_CANCELLED;
@@ -114,13 +121,19 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
   }
 
   /**
-   * Gets the contributions that were already sent for collection.
+   * Gets the contributions that were already sent to GoCardless.
+   *
+   * Only GoCardless collects them on its own.
    *
    * @return int[][]
    *   Contribution IDs, keyed by recurring contribution ID.
    */
   public function getSubmittedContributionIDs(): array {
-    return $this->usage['submitted'];
+    return $this->submitted;
+  }
+
+  private function getSubmittedToGoCardless(array $usage): array {
+    return $usage['provider'] === 'gocardless' ? $usage['submitted'] : [];
   }
 
   /**
@@ -189,7 +202,17 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
       || $this->recurContribution['payment_processor_id.class_name'] === 'Payment_Manual';
   }
 
-  private function askWhatUsesTheMandate(): array {
+  private function getRecurContribution(int $recurID, array $alsoCancellingIDs = []): array {
+    $recurContribution = \Civi\Api4\ContributionRecur::get(FALSE)
+      ->addSelect('*', 'payment_processor_id:name', 'payment_processor_id.class_name', 'custom.*')
+      ->addWhere('id', '=', $recurID)
+      ->execute()
+      ->single();
+
+    return ['also_cancelling' => $alsoCancellingIDs] + $recurContribution;
+  }
+
+  private function askWhatUsesTheMandate(array $recurContribution): array {
     $usage = [
       // The extension that looks after the mandate.
       'provider' => NULL,
@@ -205,7 +228,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
     $null = CRM_Utils_Hook::$_nullObject;
     CRM_Utils_Hook::singleton()->invoke(
       ['recurContribution', 'usage'],
-      $this->recurContribution, $usage,
+      $recurContribution, $usage,
       $null, $null, $null, $null,
       'membershipextras_recurContributionMandateUsage'
     );

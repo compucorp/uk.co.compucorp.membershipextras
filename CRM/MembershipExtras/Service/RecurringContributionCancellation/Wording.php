@@ -28,6 +28,10 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Wording {
         return $isGoCardless ? ts('GoCardless mandate left active, still used by %1', $users) : ts('Mandate left active, still used by %1', $users);
 
       case Mandate::OUTCOME_NOT_TOUCHED:
+        if ($mandate->hasSubscription()) {
+          return ts('GoCardless not contacted, its subscription stays active');
+        }
+
         return $isGoCardless ? ts('GoCardless not contacted, mandate stays active') : ts('Mandate not changed');
 
       default:
