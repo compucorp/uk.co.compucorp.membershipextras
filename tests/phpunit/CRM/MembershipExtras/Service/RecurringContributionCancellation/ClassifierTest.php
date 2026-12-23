@@ -77,6 +77,44 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ClassifierT
     $this->assertSame([], Classifier::classify($planID)->getMembershipIDs());
   }
 
+  /**
+   * An annual plan keeps the lines of its previous years.
+   */
+  public function testMembershipThatDidNotRenewIsNotListed() {
+    [$planID, $renewedID, $endedID] = $this->createRenewedAnnualPlan($this->createContact(), $this->createMembershipType(), $this->createMembershipType('Student Member'));
+
+    $this->assertSame([$renewedID, $renewedID, $endedID], $this->getMembershipIDsOnPlan($planID), 'The job added one line');
+    $this->assertSame([$renewedID], Classifier::classify($planID)->getMembershipIDs());
+  }
+
+  /**
+   * The membership that didn't renew is paid for by a new plan now. The two
+   * plans have nothing to do with each other.
+   */
+  public function testAnnualPlanThatNoLongerPaysForTheMembershipIsNotAnEarlierPeriod() {
+    $contactID = $this->createContact();
+    $studentType = $this->createMembershipType('Student Member');
+    [$annualPlanID, $renewedID, $endedID] = $this->createRenewedAnnualPlan($contactID, $this->createMembershipType(), $studentType);
+    $newPlanID = $this->createPlan($contactID, [$studentType]);
+    $this->assertSame([$endedID], $this->getMembershipIDsOnPlan($newPlanID));
+    LatestPaymentPlan::set($annualPlanID, FALSE);
+
+    $this->assertSame([], Classifier::classify($newPlanID)->getEarlierOpenPlanIDs());
+    $this->assertSame(Classification::PLAN_LATEST, Classifier::classify($annualPlanID)->getType());
+    $this->assertSame([$renewedID], Classifier::classify($annualPlanID)->getMembershipIDs());
+  }
+
+  /**
+   * Cancelling a plan ends its lines too, so the end date alone says nothing.
+   */
+  public function testLinesOfACancelledPlanStillCount() {
+    [$planID, $renewedID] = $this->createRenewedAnnualPlan($this->createContact(), $this->createMembershipType(), $this->createMembershipType('Student Member'));
+    CRM_Core_DAO::executeQuery("UPDATE membershipextras_subscription_line SET end_date = CURDATE() + INTERVAL 1 YEAR WHERE contribution_recur_id = {$planID} AND end_date IS NULL");
+    $this->setPlanStatus($planID, 'Cancelled');
+
+    $this->assertSame([$renewedID], Classifier::classify($planID)->getMembershipIDs());
+  }
+
   public function testInheritedMembershipIsListed() {
     [$planID, $membershipID, $inheritedID] = $this->createPlanWithInheritedMembership();
 

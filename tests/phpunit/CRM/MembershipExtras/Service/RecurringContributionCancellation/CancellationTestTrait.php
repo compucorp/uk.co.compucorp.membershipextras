@@ -90,6 +90,30 @@ trait CRM_MembershipExtras_Service_RecurringContributionCancellation_Cancellatio
   }
 
   /**
+   * Creates an annual plan and lets the renewal job renew it, on the same
+   * recurring contribution.
+   *
+   * @return int[]
+   *   The plan, the membership that renewed and the one that didn't.
+   */
+  private function createRenewedAnnualPlan(int $contactID, array $renewingType, array $endingType): array {
+    $planID = $this->createPlan($contactID, [$renewingType, $endingType], [
+      'frequency' => 'Yearly',
+      'start_date' => date('Y-m-d', strtotime('-1 year')),
+      'end_date' => date('Y-m-d', strtotime('-1 day')),
+    ]);
+    [$renewingID, $endingID] = $this->getMembershipIDsOnPlan($planID);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET auto_renew = 1, next_sched_contribution_date = CURDATE() WHERE id = {$planID}");
+    CRM_Core_DAO::executeQuery(
+      "UPDATE membershipextras_subscription_line sl JOIN civicrm_line_item li ON li.id = sl.line_item_id
+          SET sl.auto_renew = (li.entity_id = {$renewingID}) WHERE sl.contribution_recur_id = {$planID}"
+    );
+    (new CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlan())->run();
+
+    return [$planID, $renewingID, $endingID];
+  }
+
+  /**
    * Creates a recurring contribution that is not a payment plan.
    */
   private function createRecurringContribution(int $contactID, array $params = []): int {
