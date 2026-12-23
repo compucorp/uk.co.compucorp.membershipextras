@@ -325,4 +325,150 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEditTest extends BaseHeadlessTest 
     $this->assertEquals($originalStartDate, $membershipParams['start_date']);
   }
 
+  public function testStartDateIsKeptAsEnteredAfterThePlanWasCancelled() {
+    [$membershipID, $planID] = $this->createMembershipOnPlan();
+    $this->setPlanStatus($planID, 'Cancelled');
+    $this->detachMembership($membershipID);
+
+    $this->assertStartDateAfterSaving('2027-02-01', $membershipID, '2027-02-01');
+  }
+
+  public function testStartDateIsKeptAsEnteredWhenTheCancelledPlanIsStillLinked() {
+    [$membershipID, $planID] = $this->createMembershipOnPlan();
+    $this->setPlanStatus($planID, 'Cancelled');
+
+    $this->assertStartDateAfterSaving('2027-02-01', $membershipID, '2027-02-01');
+  }
+
+  /**
+   * The first plan of the membership is Completed, only the latest one is
+   * Cancelled.
+   */
+  public function testStartDateIsKeptAsEnteredAfterARenewedPlanWasCancelled() {
+    [$membershipID, $firstPlanID] = $this->createMembershipOnPlan();
+    $latestPlanID = $this->renewPlan($firstPlanID, $membershipID);
+    $this->setPlanStatus($firstPlanID, 'Completed');
+    $this->setPlanStatus($latestPlanID, 'Cancelled');
+    $this->detachMembership($membershipID);
+
+    $this->assertStartDateAfterSaving('2027-02-01', $membershipID, '2027-02-01');
+  }
+
+  public function testStartDateIsPutBackWhenOnlyAnEarlierPlanWasCancelled() {
+    [$membershipID, $firstPlanID] = $this->createMembershipOnPlan();
+    $latestPlanID = $this->renewPlan($firstPlanID, $membershipID);
+    $this->setPlanStatus($firstPlanID, 'Cancelled');
+    $this->setPlanStatus($latestPlanID, 'In Progress');
+    $startDate = $this->getMembership($membershipID)['start_date'];
+
+    $this->assertStartDateAfterSaving($startDate, $membershipID, '2027-02-01');
+
+    $this->detachMembership($membershipID);
+    $this->assertStartDateAfterSaving($startDate, $membershipID, '2027-02-01');
+  }
+
+  /**
+   * @dataProvider getPlanStatusesThatProtectTheStartDate
+   */
+  public function testStartDateIsPutBackWhileThePlanIsNotCancelled(string $status) {
+    [$membershipID, $planID] = $this->createMembershipOnPlan();
+    $this->setPlanStatus($planID, $status);
+    $startDate = $this->getMembership($membershipID)['start_date'];
+
+    $this->assertStartDateAfterSaving($startDate, $membershipID, '2027-02-01');
+  }
+
+  public function getPlanStatusesThatProtectTheStartDate(): array {
+    return [['Pending'], ['In Progress'], ['Overdue'], ['Completed'], ['Failed']];
+  }
+
+  public function testPayingAnOpenInstalmentOfACancelledPlanKeepsTheDates() {
+    [$membershipID, $planID] = $this->createMembershipOnPlan();
+    CRM_Core_DAO::executeQuery('UPDATE civicrm_membership SET end_date = %1 WHERE id = %2', [
+      1 => [date('Ymd', strtotime('+2 months')), 'Date'],
+      2 => [$membershipID, 'Integer'],
+    ]);
+    $this->setPlanStatus($planID, 'Cancelled');
+    $this->detachMembership($membershipID);
+    $before = $this->getMembership($membershipID);
+
+    civicrm_api3('Contribution', 'completetransaction', [
+      'id' => max(array_column($this->getPaymentPlanContributions($planID), 'id')),
+      'is_email_receipt' => 0,
+    ]);
+
+    $this->assertSame($before, $this->getMembership($membershipID));
+  }
+
+  private function assertStartDateAfterSaving(string $expected, int $membershipID, string $entered): void {
+    civicrm_api3('Membership', 'create', ['id' => $membershipID, 'start_date' => $entered]);
+
+    $this->assertSame($expected, $this->getMembership($membershipID)['start_date']);
+  }
+
+  /**
+   * @return int[]
+   *   The membership and its payment plan.
+   */
+  private function createMembershipOnPlan(): array {
+    $planID = (int) $this->createPendingPaymentPlan($this->createMembershipType([
+      'name' => 'Main Rolling Membership',
+      'period_type' => 'rolling',
+      'minimum_fee' => 60,
+      'duration_interval' => 12,
+      'duration_unit' => 'month',
+    ]))['id'];
+
+    return [(int) $this->getPaymentPlanRenewableMemberships($planID)[0]['id'], $planID];
+  }
+
+  /**
+   * Makes the plan of the next period, as a renewal does.
+   */
+  private function renewPlan(int $planID, int $membershipID): int {
+    $newPlanID = (int) civicrm_api3('ContributionRecur', 'create', array_diff_key(
+      civicrm_api3('ContributionRecur', 'getsingle', ['id' => $planID]),
+      array_flip(['id', 'invoice_id', 'trxn_id'])
+    ))['id'];
+    $line = civicrm_api3('LineItem', 'create', [
+      'entity_table' => 'civicrm_membership',
+      'entity_id' => $membershipID,
+      'label' => 'Main Rolling Membership',
+      'qty' => 1,
+      'unit_price' => 60,
+      'line_total' => 60,
+    ]);
+    civicrm_api3('ContributionRecurLineItem', 'create', [
+      'contribution_recur_id' => $newPlanID,
+      'line_item_id' => $line['id'],
+      'auto_renew' => 1,
+    ]);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = {$newPlanID} WHERE id = {$membershipID}");
+
+    return $newPlanID;
+  }
+
+  /**
+   * With SQL, because the extension works the status out again when a plan is
+   * saved.
+   */
+  private function setPlanStatus(int $planID, string $status): void {
+    CRM_Core_DAO::executeQuery('UPDATE civicrm_contribution_recur SET contribution_status_id = %1 WHERE id = %2', [
+      1 => [CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $status), 'Integer'],
+      2 => [$planID, 'Integer'],
+    ]);
+  }
+
+  private function detachMembership(int $membershipID): void {
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = NULL WHERE id = {$membershipID}");
+  }
+
+  private function getMembership(int $membershipID): array {
+    return \Civi\Api4\Membership::get(FALSE)
+      ->addSelect('start_date', 'end_date', 'join_date', 'status_id:name')
+      ->addWhere('id', '=', $membershipID)
+      ->execute()
+      ->single();
+  }
+
 }
