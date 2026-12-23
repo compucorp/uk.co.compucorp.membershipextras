@@ -100,7 +100,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     foreach ($this->memberships as $membership) {
       if ($membership['is_ended']) {
         $notices[] = ts('The %1 membership is already %2. It will not be changed.', [
-          1 => $membership['type'],
+          1 => $membership['label'],
           2 => $membership['status'],
         ]);
       }
@@ -423,7 +423,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
 
     foreach ($this->memberships as $membership) {
       if ($membership['is_ended']) {
-        $add(ts('%1 membership already %2, will not be changed', [1 => $membership['type'], 2 => $membership['status']]), $leaving);
+        $add(ts('%1 membership already %2, will not be changed', [1 => $membership['label'], 2 => $membership['status']]), $leaving);
       }
     }
   }
@@ -799,7 +799,6 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
       $rows[] = [
         'id' => $membershipID,
         'contact_id' => (int) $membership['contact_id'],
-        'type' => $type,
         'label' => empty($membership['owner_membership_id']) ? $type : ts('%1 (%2, inherited)', [1 => $type, 2 => $membership['contact_id.display_name']]),
         'status' => $membership['status_id:label'],
         'is_ended' => in_array($membership['status_id:name'], Processor::ENDED_STATUSES, TRUE),
@@ -812,7 +811,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
 
     foreach ($rows as &$row) {
       $row['too_early_hint'] = ts('The end date cannot be before the start date of %1 (%2).', [
-        1 => $row['type'],
+        1 => $row['label'],
         2 => $row['start_date_display'],
       ]);
     }

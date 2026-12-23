@@ -252,6 +252,20 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
   public function testReasonQuestionForAPlan(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
 
+  /**
+   * The member's own membership has the same type, so the type is not enough.
+   */
+  public function testEndedInheritedMembershipIsNotedWithItsContact(): void {
+    [$planID, , $inheritedID] = $this->createPlanWithInheritedMembership();
+    $cancelledID = $this->getStatusID('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET status_id = {$cancelledID} WHERE id = {$inheritedID}");
+
+    $content = $this->getContent($planID);
+
+    $this->assertSame(['The Corporate Member (Tom Smith, inherited) membership is already Cancelled. It will not be changed.'], $content->getEndedMembershipNotices());
+    $this->assertContains('Corporate Member (Tom Smith, inherited) membership already Cancelled, will not be changed', $this->getConfirmLines($content));
+  }
+
     $question = $this->getContent($planID)->getReasonQuestion();
 
     $this->assertSame('Why do you want to cancel the plan?', $question['label']);
