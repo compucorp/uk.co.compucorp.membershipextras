@@ -152,6 +152,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
     $recurContribution = $this->recurContribution;
     $recurContribution['is_mandate_shared'] = $this->getOutcome() === self::OUTCOME_KEPT;
     $isPaymentPlan = $this->classification->isPaymentPlan();
+    $isSomethingToStop = $this->hasSubscription() || $this->getOutcome() === self::OUTCOME_CANCELLED;
     $isProcessed = NULL;
     $null = CRM_Utils_Hook::$_nullObject;
     CRM_Utils_Hook::singleton()->invoke(
@@ -168,8 +169,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
       throw new CancellationException(ts('The payment provider could not cancel it.'));
     }
 
-    $isSomethingStopped = !$recurContribution['is_mandate_shared'] || $this->hasSubscription();
-    $this->isStoppedByProvider = $isProcessed && $isSomethingStopped && !$this->isPaidWithoutProvider();
+    $this->isStoppedByProvider = $isProcessed && $isSomethingToStop && !$this->isPaidWithoutProvider();
   }
 
   /**

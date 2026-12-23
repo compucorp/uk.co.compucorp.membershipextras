@@ -182,6 +182,21 @@ trait CRM_MembershipExtras_Service_RecurringContributionCancellation_Cancellatio
   }
 
   /**
+   * @return int
+   *   A payment processor that Membership Extras doesn't collect with itself.
+   */
+  private function createPaymentProvider(): int {
+    return (int) civicrm_api3('PaymentProcessor', 'create', [
+      'name' => 'Not Manual',
+      'payment_processor_type_id' => 'Dummy',
+      'class_name' => 'Payment_Dummy',
+      'financial_account_id' => $this->getFinancialAccountID('Deposit Bank Account'),
+      'is_recur' => 1,
+      'domain_id' => 1,
+    ])['id'];
+  }
+
+  /**
    * Creates a membership of an organisation that its employee inherits.
    *
    * @return int[]
