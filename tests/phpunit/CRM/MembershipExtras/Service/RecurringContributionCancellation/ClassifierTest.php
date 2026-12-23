@@ -95,6 +95,16 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ClassifierT
     $this->assertSame([$membershipID], $classification->getMembershipIDs());
   }
 
+  public function testTestMembershipsAreFoundToo() {
+    [$planID, $membershipID, $inheritedID] = $this->createPlanWithInheritedMembership();
+    $recurID = $this->createRecurringContribution($this->createContact());
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET is_test = 1 WHERE id IN ({$membershipID}, {$inheritedID})");
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = {$recurID} WHERE id = {$membershipID}");
+
+    $this->assertSame([$membershipID, $inheritedID], Classifier::classify($planID)->getMembershipIDs());
+    $this->assertSame([$membershipID, $inheritedID], Classifier::classify($recurID)->getMembershipIDs());
+  }
+
   public function testDonation() {
     $classification = Classifier::classify($this->createRecurringContribution($this->createContact()));
 

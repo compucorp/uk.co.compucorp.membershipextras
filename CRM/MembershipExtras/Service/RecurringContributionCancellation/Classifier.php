@@ -40,10 +40,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier 
   }
 
   private static function classifyWithoutPlan(int $recurID): Classification {
-    $membershipIDs = self::getIDs(
-      'SELECT id FROM civicrm_membership WHERE contribution_recur_id = %1',
-      [1 => [$recurID, 'Integer']]
-    );
+    $membershipIDs = self::getMembershipIDsWhere('contribution_recur_id', [$recurID]);
     if (empty($membershipIDs)) {
       return new Classification($recurID, Classification::OTHER);
     }
@@ -105,12 +102,24 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Classifier 
       return [];
     }
 
-    $inheritedIDs = self::getIDs(
-      'SELECT id FROM civicrm_membership WHERE owner_membership_id IN (%1)',
-      [1 => [implode(',', $membershipIDs), 'CommaSeparatedIntegers']]
-    );
+    $inheritedIDs = self::getMembershipIDsWhere('owner_membership_id', $membershipIDs);
 
     return array_values(array_unique(array_merge($membershipIDs, $inheritedIDs)));
+  }
+
+  /**
+   * Gets memberships by one of their fields, test ones too.
+   *
+   * @return int[]
+   */
+  private static function getMembershipIDsWhere(string $field, array $values): array {
+    return \Civi\Api4\Membership::get(FALSE)
+      ->addSelect('id')
+      ->addWhere($field, 'IN', $values)
+      ->addWhere('is_test', 'IN', [TRUE, FALSE])
+      ->addOrderBy('id')
+      ->execute()
+      ->column('id');
   }
 
   /**

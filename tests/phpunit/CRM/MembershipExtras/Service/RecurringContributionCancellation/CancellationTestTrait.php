@@ -122,9 +122,22 @@ trait CRM_MembershipExtras_Service_RecurringContributionCancellation_Cancellatio
   }
 
   private function setPlanStatus(int $recurID, ?string $status): void {
-    $statusID = $status === NULL ? 'NULL'
-      : (int) CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $status);
+    $statusID = $status === NULL ? 'NULL' : $this->getStatusID('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $status);
     CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET contribution_status_id = {$statusID} WHERE id = {$recurID}");
+  }
+
+  /**
+   * Gets a status by its name.
+   *
+   * One that doesn't exist would be saved as 0, which counts as active.
+   */
+  private function getStatusID(string $baoName, string $fieldName, string $status): int {
+    $statusID = CRM_Core_PseudoConstant::getKey($baoName, $fieldName, $status);
+    if (!$statusID) {
+      throw new InvalidArgumentException("There is no {$status} status.");
+    }
+
+    return (int) $statusID;
   }
 
   private function removeLines(int $recurID): void {
