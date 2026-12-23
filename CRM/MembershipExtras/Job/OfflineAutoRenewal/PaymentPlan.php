@@ -4,6 +4,7 @@ use Civi\Api4\Contribution;
 use Civi\Api4\Membership;
 use Civi\Api4\UserJob;
 use CRM_MembershipExtras_Service_CancelledMembershipStatus as CancelledMembershipStatus;
+use CRM_MembershipExtras_Service_InheritedMemberships as InheritedMemberships;
 use CRM_MembershipExtras_Service_MoneyUtilities as MoneyUtilities;
 use CRM_MembershipExtras_Service_MembershipEndDateCalculator as MembershipEndDateCalculator;
 use CRM_MembershipExtras_Service_MembershipTermFlag as MembershipTermFlag;
@@ -945,7 +946,7 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
   private function extendExistingMembership($membershipID) {
     $endDate = MembershipEndDateCalculator::calculate($membershipID);
     $isUpdateStartDateRenewal = self::isUpdateStartDateRenewal();
-    $relatedMemberships = $this->loadRelatedMembershipIDs($membershipID);
+    $relatedMemberships = InheritedMemberships::getLiveIDs((int) $membershipID);
     $membershipsToExtend = [$membershipID];
     $membershipsToExtend = array_merge($membershipsToExtend, $relatedMemberships);
 
@@ -961,32 +962,6 @@ abstract class CRM_MembershipExtras_Job_OfflineAutoRenewal_PaymentPlan {
 
       $membership->save();
     }
-  }
-
-  /**
-   * Obtains list of memberships related to given membership ID.
-   *
-   * @param int $membershipID
-   *
-   * @return array
-   * @throws \CiviCRM_API3_Exception
-   */
-  private function loadRelatedMembershipIDs($membershipID) {
-    $result = civicrm_api3('Membership', 'get', [
-      'sequential' => 1,
-      'owner_membership_id' => $membershipID,
-    ]);
-
-    if ($result['count'] < 1) {
-      return [];
-    }
-
-    $memberships = [];
-    foreach ($result['values'] as $row) {
-      $memberships[] = $row['id'];
-    }
-
-    return $memberships;
   }
 
   /**

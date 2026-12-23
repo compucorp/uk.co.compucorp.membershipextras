@@ -105,6 +105,35 @@ class CRM_MembershipExtras_Hook_Post_MembershipPaymentTest extends BaseHeadlessT
   }
 
   /**
+   * A member who cancelled can come back with a new payment plan. The contacts
+   * that inherited the membership come back too.
+   */
+  public function testInheritedMembershipComesBackWithCancelledMembership() {
+    $membershipID = $this->membershipPayment->membership_id;
+    $inheritedMembership = MembershipFabricator::fabricate([
+      'contact_id' => ContactFabricator::fabricate()['id'],
+      'membership_type_id' => civicrm_api3('Membership', 'getsingle', ['id' => $membershipID])['membership_type_id'],
+      'join_date' => date('YmdHis'),
+      'start_date' => date('YmdHis'),
+      'owner_membership_id' => $membershipID,
+    ]);
+    $cancelledStatusID = CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
+    foreach ([$membershipID, $inheritedMembership['id']] as $id) {
+      CRM_Core_DAO::setFieldValue('CRM_Member_DAO_Membership', $id, 'status_id', $cancelledStatusID);
+    }
+    $getStatuses = fn() => \Civi\Api4\Membership::get(FALSE)
+      ->addSelect('status_id:name')
+      ->addWhere('id', 'IN', [$membershipID, $inheritedMembership['id']])
+      ->execute()
+      ->column('status_id:name');
+    $this->assertEquals(['Cancelled', 'Cancelled'], $getStatuses());
+
+    (new CRM_MembershipExtras_Hook_Post_MembershipPayment('create', $this->membershipPayment->id, $this->membershipPayment))->recalculateMembershipStatus();
+
+    $this->assertEquals(['New', 'New'], $getStatuses());
+  }
+
+  /**
    * Obtains 'Membership Dues' financial type.
    *
    * @return array
