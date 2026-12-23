@@ -119,6 +119,9 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
         'format' => CRM_Core_Config::singleton()->dateformatFull,
         'months' => CRM_Utils_Date::getFullMonthNames(),
         'shortMonths' => CRM_Utils_Date::getAbbrMonthNames(),
+        // In the order of the week in this language, so the keys are kept.
+        'days' => (object) CRM_Utils_Date::getFullWeekdayNames(),
+        'shortDays' => (object) CRM_Utils_Date::getAbbrWeekdayNames(),
       ],
     ]));
     Civi::resources()->addScriptFile('uk.co.compucorp.membershipextras', 'js/cancelRecurringContribution.js');

@@ -80,8 +80,11 @@
       var parts = date.split('-');
       var month = parseInt(parts[1], 10);
       var day = parseInt(parts[2], 10);
+      var weekday = new Date(parseInt(parts[0], 10), month - 1, day).getDay();
       var suffixes = {1: 'st', 2: 'nd', 3: 'rd', 21: 'st', 22: 'nd', 23: 'rd', 31: 'st'};
       var values = {
+        a: settings.dates.shortDays[weekday],
+        A: settings.dates.days[weekday],
         b: settings.dates.shortMonths[month],
         B: settings.dates.months[month],
         d: parts[2],
@@ -93,7 +96,7 @@
         y: parts[0].substr(2)
       };
 
-      return settings.dates.format.replace(/%([bBdeEfmYy])/g, function (token, letter) {
+      return settings.dates.format.replace(/%D/g, '%m/%d/%y').replace(/%([aAbBdeEfmYy])/g, function (token, letter) {
         return values[letter];
       });
     }
@@ -194,7 +197,11 @@
         if (newEndDate && text.indexOf(settings.dateMarker) !== -1) {
           text = text.split(settings.dateMarker).join(formatDate(newEndDate));
         }
-        $line.text(text).toggle(appliesTo(line.when, state));
+        // Only when it changes, or screen readers would read the whole list.
+        if ($line.text() !== text) {
+          $line.text(text);
+        }
+        $line.toggle(appliesTo(line.when, state));
       });
     }
 
