@@ -91,8 +91,10 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
 
     $endDateQuestion = $this->content->getEndDateQuestion();
     if ($endDateQuestion) {
-      $this->addRadio('end_date_option', $endDateQuestion['label'], $endDateQuestion['options']);
-      $this->add('datepicker', 'end_date', ts('End date'), [], FALSE, ['time' => FALSE]);
+      $this->addRadio('end_date_option', $endDateQuestion['label'], $endDateQuestion['options'], [], NULL, FALSE, $this->describeOptions('end_date_option', $endDateQuestion['help']));
+      // CiviCRM moves to the first text field of a popup, unless it has this
+      // class. The calendar would then open by itself.
+      $this->add('datepicker', 'end_date', ts('End date'), ['class' => 'dateplugin'], FALSE, ['time' => FALSE]);
       $this->assign('endDateHelp', $endDateQuestion['help']);
       $this->addFormRule([self::class, 'formRule'], $this);
     }

@@ -218,9 +218,9 @@
     }
 
     // Clicking or typing in the date field, or a date set there any other
-    // way, selects "On another date". The visible date input is added by
-    // CiviCRM after this runs.
-    $form.on('focus input', '.membershipextras-cancel-end-date-question input.crm-form-date', selectAnotherDate);
+    // way, selects "On another date". Moving to the field with the keyboard
+    // doesn't. The visible date input is added by CiviCRM after this runs.
+    $form.on('mousedown input', '.membershipextras-cancel-end-date-question input.crm-form-date', selectAnotherDate);
     $endDate.on('change', function () {
       if ($endDate.val()) {
         selectAnotherDate();
