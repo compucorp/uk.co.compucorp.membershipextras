@@ -124,6 +124,17 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
   }
 
   /**
+   * Can it be cancelled from CiviCRM?
+   *
+   * Not when a payment provider is involved and its extension doesn't say what
+   * uses the mandate. An older version of the extension doesn't, and would
+   * cancel a mandate that something else still uses.
+   */
+  public function canBeCancelled(): bool {
+    return $this->classification->isOldPeriod() || $this->isPaidWithoutProvider() || $this->usage['provider'] !== NULL;
+  }
+
+  /**
    * Asks the extension of the payment processor to stop collecting.
    *
    * The payment provider is not contacted for a previous period.
@@ -133,6 +144,9 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate {
   public function cancel(): void {
     if ($this->classification->isOldPeriod()) {
       return;
+    }
+    if (!$this->canBeCancelled()) {
+      throw new CancellationException(ts('The extension of the payment processor does not support it.'));
     }
 
     $recurContribution = $this->recurContribution;

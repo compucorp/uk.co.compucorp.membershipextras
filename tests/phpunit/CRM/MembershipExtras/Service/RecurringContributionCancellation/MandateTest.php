@@ -112,8 +112,29 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_MandateTest
     $this->assertCount(1, $this->cancelCalls);
   }
 
+  /**
+   * For example an older version of its extension, which would cancel the
+   * mandate even when something else still uses it.
+   */
+  public function testPaymentProviderThatDoesNotSayWhatUsesTheMandateIsNotAsked() {
+    $planID = $this->createPlanWithPaymentProvider();
+    $this->isProcessed = TRUE;
+    $mandate = $this->getMandate($planID);
+
+    $this->assertFalse($mandate->canBeCancelled());
+    try {
+      $mandate->cancel();
+      $this->fail('It should not be cancelled');
+    }
+    catch (CancellationException $e) {
+      $this->assertFalse($e->isStoppedByProvider());
+    }
+    $this->assertSame([], $this->cancelCalls);
+  }
+
   public function testPaymentProviderThatDoesNotAnswerIsAFailure() {
     $planID = $this->createPlanWithPaymentProvider();
+    $this->usage = ['provider' => 'gocardless'];
 
     $this->expectException(CancellationException::class);
     $this->getMandate($planID)->cancel();
@@ -121,6 +142,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_MandateTest
 
   public function testPaymentProviderThatRefusesIsAFailure() {
     $planID = $this->createPlanWithPaymentProvider();
+    $this->usage = ['provider' => 'gocardless'];
     $this->isProcessed = FALSE;
 
     $this->expectException(CancellationException::class);
@@ -129,7 +151,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_MandateTest
 
   public function testKnowsWhenTheProviderStoppedCollecting() {
     $planID = $this->createPlanWithPaymentProvider();
-    $this->usage = ['has_mandate' => TRUE, 'used_by' => [$planID]];
+    $this->usage = ['provider' => 'gocardless', 'has_mandate' => TRUE, 'used_by' => [$planID]];
     $this->isProcessed = TRUE;
 
     $mandate = $this->getMandate($planID);
