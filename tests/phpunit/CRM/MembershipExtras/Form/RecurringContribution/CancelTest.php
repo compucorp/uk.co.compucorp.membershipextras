@@ -29,6 +29,17 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
    */
   private $provider;
 
+  /**
+   * @var bool
+   */
+  private $isActivityRefused = FALSE;
+
+  public function hook_civicrm_pre($op, $objectName, $id, &$params) {
+    if ($this->isActivityRefused && $objectName === 'Activity') {
+      throw new CRM_Core_Exception('Not <b>saved</b>.');
+    }
+  }
+
   public function setUp(): void {
     parent::setUp();
     $this->originalGlobals = [$_GET, $_POST, $_REQUEST, $_SERVER['REQUEST_METHOD'] ?? NULL];
@@ -37,6 +48,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
 
   public function hook_membershipextras_recurContributionMandateUsage($recurContribution, &$usage) {
     $usage['provider'] = $this->provider;
+    $usage['has_subscription'] = $this->provider !== NULL;
   }
 
   public function hook_membershipextras_preRecurContributionCancellation($recurContribution, $isPaymentPlan, &$isProcessed) {
@@ -107,6 +119,22 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $this->assertStringStartsWith('Nothing was changed', $status['text']);
   }
 
+  public function testFailureAfterTheProviderHasStoppedCollecting(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->usePaymentProvider($planID);
+    $this->provider = 'gocardless';
+    $this->isProcessed = TRUE;
+    $this->isActivityRefused = TRUE;
+
+    $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'pending_instalments' => 'cancel'], FormWrapper::SUBMITTED);
+
+    $this->assertSame('In Progress', $this->getRecurStatus($planID));
+    $status = $this->getLastStatus();
+    $this->assertSame('error', $status['type']);
+    $this->assertStringStartsWith('The payment provider has stopped collecting, but nothing else was changed', $status['text']);
+    $this->assertStringNotContainsString('<b>', $status['text']);
+  }
+
   public function testReasonQuestionDefaultsToLeaving(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
 
@@ -151,6 +179,31 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $errors = $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'end_date_option' => 'date', 'end_date' => ''], FormWrapper::VALIDATED)->getValidationOutput();
 
     $this->assertSame(['end_date' => 'Choose a date.'], $errors);
+  }
+
+  /**
+   * The mandate would be cancelled before saving such a date fails.
+   *
+   * @dataProvider provideInvalidDates
+   */
+  public function testAnotherDateHasToBeADate(string $date): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+
+    $errors = $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'end_date_option' => 'date', 'end_date' => $date], FormWrapper::VALIDATED)->getValidationOutput();
+
+    $this->assertSame(['end_date' => 'This is not a valid date.'], $errors);
+  }
+
+  public function provideInvalidDates(): array {
+    return [['soon'], ['2099-02-30'], ['20990101']];
+  }
+
+  public function testNamesInAnErrorAreEscaped(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType('Gold & Silver')]);
+
+    $errors = $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'end_date_option' => 'date', 'end_date' => '2000-01-01'], FormWrapper::VALIDATED)->getValidationOutput();
+
+    $this->assertStringContainsString('Gold &amp; Silver', $errors['end_date']);
   }
 
   public function testEndDateBeforeTheStartDateIsAnError(): void {
@@ -282,15 +335,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
   }
 
   private function usePaymentProvider(int $recurID): void {
-    $processorID = (int) civicrm_api3('PaymentProcessor', 'create', [
-      'name' => 'Not Manual',
-      'payment_processor_type_id' => 'Dummy',
-      'class_name' => 'Payment_Dummy',
-      'financial_account_id' => $this->getFinancialAccountID('Deposit Bank Account'),
-      'is_recur' => 1,
-      'domain_id' => 1,
-    ])['id'];
-    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET payment_processor_id = {$processorID} WHERE id = {$recurID}");
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET payment_processor_id = {$this->createPaymentProvider()} WHERE id = {$recurID}");
   }
 
   private function getRecurStatus(int $recurID): string {

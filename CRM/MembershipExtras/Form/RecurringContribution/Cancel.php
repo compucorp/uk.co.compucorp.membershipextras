@@ -154,14 +154,14 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
     switch ($values['end_date_option'] ?? NULL) {
       case Answers::END_DATE_TODAY:
         $error = $form->content->checkEndDate(CRM_Utils_Time::date('Y-m-d'));
-        return $error ? ['end_date_option' => $error] : TRUE;
+        return $error ? ['end_date_option' => htmlspecialchars($error)] : TRUE;
 
       case Answers::END_DATE_OTHER:
         if (empty($values['end_date'])) {
           return ['end_date' => ts('Choose a date.')];
         }
         $error = $form->content->checkEndDate($values['end_date']);
-        return $error ? ['end_date' => $error] : TRUE;
+        return $error ? ['end_date' => htmlspecialchars($error)] : TRUE;
 
       default:
         return TRUE;
@@ -173,6 +173,12 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
    */
   public function setDefaultValues() {
     return [
+        // The mandate is cancelled before anything is saved, so a date that
+        // can't be saved has to be stopped here.
+        $date = DateTime::createFromFormat('!Y-m-d', $values['end_date']);
+        if (!$date || $date->format('Y-m-d') !== $values['end_date']) {
+          return ['end_date' => ts('This is not a valid date.')];
+        }
       'cancel_reason' => Answers::REASON_LEAVING,
       'end_date_option' => Answers::END_DATE_KEEP,
       'pending_instalments' => Answers::INSTALMENTS_CANCEL,
@@ -211,3 +217,4 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
   }
 
 }
+      $reason = [1 => htmlspecialchars($e->getMessage())];
