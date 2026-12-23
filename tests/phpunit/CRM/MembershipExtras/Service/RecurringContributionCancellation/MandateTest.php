@@ -127,6 +127,35 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_MandateTest
   }
 
   /**
+   * Only the extension of the latest period is asked to stop collecting.
+   *
+   * @dataProvider provideMandatesOfTheLatestPeriod
+   */
+  public function testEarlierPeriodThatIsStillCollected(bool $isSameMandate, bool $isShared, bool $isStillCollected) {
+    $contactID = $this->createContact();
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($contactID, $this->createMembershipType());
+    $usedBy = array_merge([$newPlanID], $isSameMandate ? [$oldPlanID] : [], $isShared ? [$this->createRecurringContribution($contactID)] : []);
+    $this->usage = ['provider' => 'gocardless', 'has_mandate' => TRUE, 'used_by' => $usedBy];
+    $this->usageOf[$oldPlanID] = ['provider' => 'gocardless', 'has_mandate' => TRUE, 'has_subscription' => TRUE, 'used_by' => $isSameMandate ? $usedBy : [$oldPlanID]];
+
+    $mandate = $this->getMandate($newPlanID);
+
+    $this->assertSame($isStillCollected ? [$oldPlanID] : [], $mandate->getEarlierPlanIDsStillCollected());
+    $this->assertSame(
+      $isStillCollected ? ["GoCardless not contacted for plan #{$oldPlanID}, its subscription stays active"] : [],
+      Wording::describeEarlierSubscriptions($mandate)
+    );
+  }
+
+  public function provideMandatesOfTheLatestPeriod(): array {
+    return [
+      'the same mandate, cancelled' => [TRUE, FALSE, FALSE],
+      'the same mandate, kept' => [TRUE, TRUE, TRUE],
+      'another mandate' => [FALSE, FALSE, TRUE],
+    ];
+  }
+
+  /**
    * The member paid by GoCardless before, and pays another way since the plan
    * was renewed.
    */

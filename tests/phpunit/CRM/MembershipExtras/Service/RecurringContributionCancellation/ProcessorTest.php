@@ -389,6 +389,15 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->assertSame($before, $this->getMembership($endedID));
   }
 
+  public function testActivitySaysThatAnEarlierSubscriptionStaysActive() {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->usage = ['provider' => 'gocardless', 'has_subscription' => TRUE];
+
+    $this->cancel($newPlanID, new Answers());
+
+    $this->assertStringContainsString("GoCardless not contacted for plan #{$oldPlanID}, its subscription stays active", $this->getActivity($newPlanID)['details']);
+  }
+
   public function testInstalmentsOfAnEarlierOpenPeriodCanBeLeftOpen() {
     [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
 
