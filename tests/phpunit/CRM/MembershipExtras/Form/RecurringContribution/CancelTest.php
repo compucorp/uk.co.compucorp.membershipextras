@@ -22,10 +22,21 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
    */
   private $isProcessed;
 
+  /**
+   * The extension that says what uses the mandate, if any does.
+   *
+   * @var string|null
+   */
+  private $provider;
+
   public function setUp(): void {
     parent::setUp();
     $this->originalGlobals = [$_GET, $_POST, $_REQUEST, $_SERVER['REQUEST_METHOD'] ?? NULL];
     CRM_Core_Session::singleton()->getStatus(TRUE);
+  }
+
+  public function hook_membershipextras_recurContributionMandateUsage($recurContribution, &$usage) {
+    $usage['provider'] = $this->provider;
   }
 
   public function hook_membershipextras_preRecurContributionCancellation($recurContribution, $isPaymentPlan, &$isProcessed) {
@@ -59,6 +70,14 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $this->assertInstanceOf(FormWrapper::class, $this->openForm($recurID));
   }
 
+  public function testRecordOfAProviderThatDoesNotSupportItIsRefused(): void {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->usePaymentProvider($planID);
+
+    $this->expectException(CRM_Core_Exception_PrematureExitException::class);
+    $this->openForm($planID);
+  }
+
   public function testSubmittingCancelsThePlan(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
@@ -75,6 +94,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
     $this->usePaymentProvider($planID);
+    $this->provider = 'gocardless';
     $this->isProcessed = FALSE;
 
     $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'pending_instalments' => 'cancel'], FormWrapper::SUBMITTED);
