@@ -211,12 +211,12 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
 
   private function cancelContributions(array $contributions): void {
     foreach ($contributions as $contribution) {
-      civicrm_api3('Contribution', 'create', [
-        'id' => $contribution['id'],
-        'contribution_status_id' => 'Cancelled',
-        'cancel_date' => CRM_Utils_Time::date('Y-m-d H:i:s'),
-        'cancel_reason' => self::CONTRIBUTION_CANCEL_REASON,
-      ]);
+      \Civi\Api4\Contribution::update(FALSE)
+        ->addValue('contribution_status_id:name', 'Cancelled')
+        ->addValue('cancel_date', CRM_Utils_Time::date('Y-m-d H:i:s'))
+        ->addValue('cancel_reason', self::CONTRIBUTION_CANCEL_REASON)
+        ->addWhere('id', '=', $contribution['id'])
+        ->execute();
     }
   }
 
