@@ -62,7 +62,7 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
       }
     }
 
-    if ($this->isSupportedPaymentPlanMembership()) {
+    if ($this->isSupportedPaymentPlanMembership() && !$this->isPaymentPlanCancelled()) {
       $this->verifyMembershipStartDate();
     }
   }
@@ -207,7 +207,7 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
       'id' => $recContributionID,
     ])['values'][0];
 
-    $isSupportedPaymentProcessor = SupportedPaymentProcessors::isSupportedPaymentProcessor($recurringContribution['payment_processor_id']);
+    $isSupportedPaymentProcessor = SupportedPaymentProcessors::isSupportedPaymentProcessor($recurringContribution['payment_processor_id'] ?? NULL);
     if ($isSupportedPaymentProcessor) {
       return TRUE;
     }
@@ -258,6 +258,31 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
     $recurringLine = $line['api.ContributionRecurLineItem.get']['values'][0];
 
     return $recurringLine['contribution_recur_id'];
+  }
+
+  /**
+   * Was the membership kept after its payment plan was cancelled?
+   *
+   * Nothing renews it any more, so staff choose its start date themselves.
+   *
+   * A membership that was detached from its plan doesn't point at one, so the
+   * latest plan that had it counts. That is not always the plan that
+   * getRecurringContributionFromMembership() finds: on a plan that was renewed
+   * it finds the first period, which is Completed.
+   */
+  private function isPaymentPlanCancelled(): bool {
+    $planStatusID = CRM_Core_DAO::singleValueQuery("
+      SELECT ccr.contribution_status_id
+        FROM civicrm_membership cm
+   LEFT JOIN civicrm_line_item cli ON cli.entity_id = cm.id AND cli.entity_table = 'civicrm_membership'
+   LEFT JOIN membershipextras_subscription_line msl ON msl.line_item_id = cli.id
+  INNER JOIN civicrm_contribution_recur ccr ON ccr.id = COALESCE(cm.contribution_recur_id, msl.contribution_recur_id)
+       WHERE cm.id = %1
+    ORDER BY ccr.id DESC
+       LIMIT 1
+    ", [1 => [$this->id, 'Integer']]);
+
+    return (int) $planStatusID === (int) CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', 'Cancelled');
   }
 
   /**
