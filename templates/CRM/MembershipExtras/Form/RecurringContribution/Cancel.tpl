@@ -6,7 +6,6 @@
       {$message.text|escape}
     </div>
   {/foreach}
-  <input type="hidden" name="force_cancellation" value="1">
   {if $memberships}
     <div class="crm-section membershipextras-cancel-memberships">
       <h3>{ts}Linked memberships{/ts}</h3>

@@ -319,8 +319,6 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     return $this->getTestForm('CRM_MembershipExtras_Form_RecurringContribution_Cancel', $values, [
       'crid' => $recurID,
       'cid' => $contactID,
-      // The form posts this, so that the status isn't worked out again.
-      'force_cancellation' => 1,
     ])->processForm($state);
   }
 
