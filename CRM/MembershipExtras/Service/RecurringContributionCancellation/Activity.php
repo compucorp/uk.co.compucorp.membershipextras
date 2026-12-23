@@ -76,12 +76,19 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Activity {
   private function describeMemberships(array $before, array $after): array {
     $lines = [];
     foreach ($before as $membershipID => $old) {
-      $new = $after[$membershipID] ?? $old;
       $name = [
         1 => $old['membership_type_id:label'],
         2 => $old['contact_id.display_name'],
         3 => $membershipID,
       ];
+      if (!isset($after[$membershipID])) {
+        // For example when the relationship that it was inherited through is no
+        // longer active.
+        $lines[] = ts('%1 membership of %2 (ID %3) deleted by CiviCRM, because it can no longer be inherited', $name);
+        continue;
+      }
+
+      $new = $after[$membershipID];
       if ($new['status_id:name'] !== $old['status_id:name']) {
         $lines[] = ts('%1 membership of %2 (ID %3) set to Cancelled', $name);
       }
