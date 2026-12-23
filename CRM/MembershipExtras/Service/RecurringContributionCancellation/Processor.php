@@ -6,6 +6,7 @@ use CRM_MembershipExtras_Service_RecurringContributionCancellation_Answers as An
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationException as CancellationException;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification as Classification;
 use CRM_MembershipExtras_Service_RecurringContributionCancellation_Mandate as Mandate;
+use CRM_MembershipExtras_Setup_Manage_PaymentPlanActivityTypes as PaymentPlanActivityTypes;
 
 /**
  * Cancels a recurring contribution and what hangs on it.
@@ -47,6 +48,11 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
    * @throws \CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationException
    */
   public function process(): void {
+    // During a release this code runs before the upgrade step that adds the
+    // activity type. Without it the activity fails, and by then the payment
+    // provider has already cancelled the mandate.
+    (new PaymentPlanActivityTypes())->create();
+
     $transaction = new CRM_Core_Transaction(TRUE);
     try {
       $membershipsBefore = $this->getMemberships();

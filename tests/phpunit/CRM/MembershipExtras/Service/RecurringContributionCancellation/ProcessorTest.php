@@ -295,6 +295,24 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->assertSame(['Cancelled' => 1], $this->countContributions($recurID));
   }
 
+  /**
+   * During a release this runs before the upgrade step that adds the type.
+   */
+  public function testActivityIsAddedBeforeTheUpgradeStepHasRun() {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $typeID = \Civi\Api4\OptionValue::get(FALSE)
+      ->addWhere('option_group_id:name', '=', 'activity_type')
+      ->addWhere('name', '=', 'cancel_payment_plan')
+      ->execute()
+      ->single()['id'];
+    CRM_Core_BAO_OptionValue::deleteRecord(['id' => $typeID]);
+
+    $this->cancel($planID, new Answers());
+
+    $this->assertSame('Cancelled', $this->getPlan($planID)['contribution_status_id:name']);
+    $this->assertSame("Payment plan #{$planID} cancelled", $this->getActivity($planID)['subject']);
+  }
+
   public function testActivitySaysWhatChanged() {
     $contactID = $this->createContact();
     [$oldPlanID, $newPlanID] = $this->createRenewedPlan($contactID, $this->createMembershipType());
