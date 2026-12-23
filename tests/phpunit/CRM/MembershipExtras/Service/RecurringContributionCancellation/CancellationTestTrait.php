@@ -90,7 +90,7 @@ trait CRM_MembershipExtras_Service_RecurringContributionCancellation_Cancellatio
   }
 
   /**
-   * Creates an annual plan and lets the renewal job renew it, on the same
+   * Creates an annual plan and renews it as the renewal job does, on the same
    * recurring contribution.
    *
    * @return int[]
@@ -108,7 +108,12 @@ trait CRM_MembershipExtras_Service_RecurringContributionCancellation_Cancellatio
       "UPDATE membershipextras_subscription_line sl JOIN civicrm_line_item li ON li.id = sl.line_item_id
           SET sl.auto_renew = (li.entity_id = {$renewingID}) WHERE sl.contribution_recur_id = {$planID}"
     );
-    (new CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlan())->run();
+
+    // Not through run(): its queue locks tables, which commits the data of the
+    // test, and it also renews the plans that other tests left behind.
+    $context = new CRM_Queue_TaskContext();
+    $context->log = CRM_Core_Error::createDebugLogger();
+    $this->assertTrue(CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlan::processRenewalTask($context, ['contribution_recur_id' => $planID]));
 
     return [$planID, $renewingID, $endingID];
   }
