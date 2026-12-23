@@ -644,6 +644,48 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->assertSame($mailsBefore, CRM_Core_DAO::singleValueQuery('SELECT COUNT(*) FROM civicrm_mailing_spool'));
   }
 
+  /**
+   * @dataProvider provideKindsOfRecurringContribution
+   */
+  public function testAutoRenewIsTurnedOff(string $kind) {
+    $contactID = $this->createContact();
+    $type = $this->createMembershipType();
+    $keptPlanID = NULL;
+    if ($kind === 'plan') {
+      $recurID = $this->createPlan($contactID, [$type]);
+    }
+    elseif ($kind === 'previous period') {
+      [$recurID, $keptPlanID] = $this->createRenewedPlan($contactID, $type);
+    }
+    else {
+      $recurID = $this->createRecurringContribution($contactID);
+    }
+    if ($kind === 'with a membership') {
+      $membershipID = $this->getMembershipIDsOnPlan($this->createPlan($contactID, [$type]))[0];
+      CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = {$recurID} WHERE id = {$membershipID}");
+    }
+    CRM_Core_DAO::executeQuery('UPDATE civicrm_contribution_recur SET auto_renew = 1');
+    CRM_Core_DAO::executeQuery('UPDATE membershipextras_subscription_line SET auto_renew = 1');
+
+    $this->cancel($recurID, new Answers());
+
+    $this->assertFalse($this->getPlan($recurID)['auto_renew']);
+    $this->assertNotContains('1', array_column($this->getLines($recurID), 'auto_renew'));
+    if ($keptPlanID) {
+      $this->assertTrue($this->getPlan($keptPlanID)['auto_renew'], 'The current plan goes on');
+      $this->assertContains('1', array_column($this->getLines($keptPlanID), 'auto_renew'));
+    }
+  }
+
+  public function provideKindsOfRecurringContribution(): array {
+    return [
+      'plan' => ['plan'],
+      'previous period' => ['previous period'],
+      'with a membership' => ['with a membership'],
+      'donation' => ['donation'],
+    ];
+  }
+
   public function testCancelledAnnualPlanIsNotRenewed() {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()], [
       'frequency' => 'Yearly',
