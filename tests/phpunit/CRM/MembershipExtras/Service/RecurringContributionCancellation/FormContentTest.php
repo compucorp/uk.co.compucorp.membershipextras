@@ -226,7 +226,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
   public function testEndedMembershipIsNoted(string $status): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType('Associate Member'), $this->createMembershipType()]);
     $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
-    $statusID = (int) CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', $status);
+    $statusID = $this->getStatusID('CRM_Member_BAO_Membership', 'status_id', $status);
     CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET status_id = {$statusID} WHERE id = {$membershipID}");
 
     $content = $this->getContent($planID);
@@ -307,7 +307,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
 
   public function testEndDateQuestionCountsOnlyMembershipsNotEnded(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType('Associate Member'), $this->createMembershipType()]);
-    $cancelledID = (int) CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
+    $cancelledID = $this->getStatusID('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
     CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET status_id = {$cancelledID} WHERE id = {$this->getMembershipIDsOnPlan($planID)[0]}");
 
     $this->assertSame('When should the membership end?', $this->getContent($planID)->getEndDateQuestion()['label']);
@@ -315,7 +315,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
 
   public function testNoEndDateQuestionWhenEveryMembershipHasEnded(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
-    $cancelledID = (int) CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
+    $cancelledID = $this->getStatusID('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
     CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET status_id = {$cancelledID} WHERE id = {$this->getMembershipIDsOnPlan($planID)[0]}");
 
     $this->assertNull($this->getContent($planID)->getEndDateQuestion());
@@ -338,7 +338,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
   public function testEndedMembershipDoesNotLimitTheEndDate(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
-    $cancelledID = (int) CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
+    $cancelledID = $this->getStatusID('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
     CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET start_date = '2026-06-01', status_id = {$cancelledID} WHERE id = {$membershipID}");
 
     $this->assertNull($this->getContent($planID)->checkEndDate('2026-05-31'));
@@ -510,7 +510,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
 
   public function testConfirmLinesForAnEndedMembership(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType('Associate Member'), $this->createMembershipType()]);
-    $cancelledID = (int) CRM_Core_PseudoConstant::getKey('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
+    $cancelledID = $this->getStatusID('CRM_Member_BAO_Membership', 'status_id', 'Cancelled');
     CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET status_id = {$cancelledID} WHERE id = {$this->getMembershipIDsOnPlan($planID)[0]}");
 
     $lines = $this->getConfirmLines($this->getContent($planID));
@@ -602,7 +602,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
   }
 
   private function setContributionStatus(int $contributionID, string $status): void {
-    $statusID = (int) CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $status);
+    $statusID = $this->getStatusID('CRM_Contribute_BAO_Contribution', 'contribution_status_id', $status);
     CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution SET contribution_status_id = {$statusID} WHERE id = {$contributionID}");
   }
 
