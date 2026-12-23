@@ -1,0 +1,132 @@
+/* Layout of the cancel form. Shoreditch lines up its headings, tables and
+   buttons 20px from the edge of the panel, so everything else follows that. */
+
+/* Notices */
+.membershipextras-cancel > .messages,
+.membershipextras-cancel > .help {
+  margin: 12px 20px;
+}
+
+/* Drupal 7 draws its own icon on warnings. The template already has one, which
+   every CMS shows, so only that one is kept. */
+.membershipextras-cancel .messages.warning {
+  background-image: none;
+  padding-left: 10px;
+}
+
+/* Linked memberships, and what changes on confirm. In a popup, Shoreditch
+   removes the padding of headings with !important. It also gives a heading and
+   a table each a shadow, which shows outside the panel. */
+.crm-container .crm-form-block.membershipextras-cancel .crm-section > h3 {
+  padding-left: 20px !important;
+  padding-right: 20px !important;
+}
+
+.crm-container .crm-form-block.membershipextras-cancel .crm-section > h3::before {
+  content: none;
+}
+
+.crm-container .crm-form-block.membershipextras-cancel table.selector {
+  border-bottom: 1px solid #e8eef0;
+  box-shadow: none;
+}
+
+.membershipextras-cancel .membershipextras-cancel-memberships > .help {
+  margin: 12px 20px;
+}
+
+.membershipextras-cancel .membershipextras-cancel-confirm {
+  border-top: 1px solid #e8eef0;
+  margin: 0;
+  padding: 12px 0 16px;
+}
+
+.membershipextras-cancel .membershipextras-cancel-confirm ul {
+  margin: 4px 0 0;
+  padding: 0 20px 0 36px;
+}
+
+.membershipextras-cancel .membershipextras-cancel-confirm li {
+  margin-bottom: 4px;
+}
+
+/* Questions */
+.membershipextras-cancel .membershipextras-cancel-question {
+  margin: 20px 0;
+  padding: 0 20px;
+}
+
+.membershipextras-cancel .membershipextras-cancel-question legend {
+  padding: 0;
+}
+
+.membershipextras-cancel .membershipextras-cancel-question legend label {
+  font-size: 15px;
+}
+
+/* Shoreditch sets this margin with !important too. */
+.crm-container .membershipextras-cancel-question:not(.collapsed) > legend {
+  margin-bottom: 10px !important;
+}
+
+.membershipextras-cancel .membershipextras-cancel-question > .description {
+  margin: 0 0 10px;
+}
+
+.membershipextras-cancel .membershipextras-cancel-leave-note {
+  margin: 12px 0 0;
+}
+
+/* Answers: the help text starts below the label, not below the radio button. */
+.membershipextras-cancel .membershipextras-cancel-answer {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.membershipextras-cancel .membershipextras-cancel-answer:last-child {
+  margin-bottom: 0;
+}
+
+.membershipextras-cancel .membershipextras-cancel-answer > .crm-form-radio {
+  flex: none;
+  height: 13px;
+  margin: 0 9px 0 0;
+  width: 13px;
+}
+
+.membershipextras-cancel .membershipextras-cancel-answer > label {
+  margin: 0 10px 0 0;
+}
+
+.membershipextras-cancel .membershipextras-cancel-answer > .description {
+  box-sizing: border-box;
+  flex: 0 0 100%;
+  margin-top: 2px;
+  padding-left: 22px;
+}
+
+/* Narrow screens: the table stays inside the panel, and the date goes under
+   its label instead of under the radio button. */
+@media (max-width: 480px) {
+  .crm-container .crm-form-block.membershipextras-cancel table.selector {
+    display: block;
+    overflow-x: auto;
+  }
+
+  .crm-container .crm-form-block.membershipextras-cancel table.selector th,
+  .crm-container .crm-form-block.membershipextras-cancel table.selector td {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .crm-container .crm-form-block.membershipextras-cancel table.selector th:first-child,
+  .crm-container .crm-form-block.membershipextras-cancel table.selector td:first-child {
+    padding-left: 20px;
+  }
+
+  .membershipextras-cancel .membershipextras-cancel-answer > .crm-form-date-wrapper {
+    margin-left: 22px;
+  }
+}

@@ -124,6 +124,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
       ],
     ]));
     Civi::resources()->addScriptFile('uk.co.compucorp.membershipextras', 'js/cancelRecurringContribution.js');
+    Civi::resources()->addStyleFile('uk.co.compucorp.membershipextras', 'css/cancelRecurringContribution.css');
 
     $this->addButtons([
       [
