@@ -223,6 +223,21 @@ class CRM_MembershipExtras_Form_RecurringContribution_CancelTest extends BaseHea
     $this->assertStringStartsWith("Nothing was changed: the memberships of #{$planID} have changed since you opened the form.", $status['text']);
   }
 
+  /**
+   * On a page of its own, the form would be shown again with its button.
+   */
+  public function testGoesToTheContactAfterCancelling(): void {
+    $contactID = $this->createContact();
+    $planID = $this->createPlan($contactID, [$this->createMembershipType()]);
+
+    $wrapper = $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'pending_instalments' => 'cancel'], FormWrapper::VALIDATED);
+    $wrapper->postProcess();
+
+    $destination = $this->getForm($wrapper)->controller->getDestination();
+    $this->assertStringContainsString('civicrm/contact/view', $destination);
+    $this->assertStringEndsWith("reset=1&cid={$contactID}&selectedChild=contribute", $destination);
+  }
+
   public function testNothingChangesWhenAColleagueWasFirst(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $wrapper = $this->openForm($planID, ['cancel_reason' => 'member_leaving', 'pending_instalments' => 'cancel'], FormWrapper::VALIDATED);

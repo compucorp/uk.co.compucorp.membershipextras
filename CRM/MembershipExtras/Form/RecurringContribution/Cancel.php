@@ -45,7 +45,7 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
     $this->id = CRM_Utils_Request::retrieve('crid', 'Positive', $this, TRUE);
 
     $this->recurContribution = \Civi\Api4\ContributionRecur::get(FALSE)
-      ->addSelect('contribution_status_id:label')
+      ->addSelect('contact_id', 'contribution_status_id:label')
       ->addWhere('id', '=', $this->id)
       ->addWhere('is_test', 'IN', [TRUE, FALSE])
       ->execute()
@@ -262,6 +262,10 @@ class CRM_MembershipExtras_Form_RecurringContribution_Cancel extends CRM_Core_Fo
 
     $message = $classification->isPaymentPlan() ? ts('Payment plan #%1 is cancelled.', [1 => $this->id]) : ts('Recurring contribution #%1 is cancelled.', [1 => $this->id]);
     CRM_Core_Session::setStatus($message, ts('Cancelled'), 'success');
+    // A popup closes. A page would show the form again, as if nothing happened.
+    $this->controller->setDestination(
+      CRM_Utils_System::url('civicrm/contact/view', "reset=1&cid={$this->recurContribution['contact_id']}&selectedChild=contribute", FALSE, NULL, FALSE)
+    );
   }
 
 }
