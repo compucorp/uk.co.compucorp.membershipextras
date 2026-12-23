@@ -25,6 +25,11 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
   private const CONTRIBUTION_CANCEL_REASON = 'Cancelled because related recurring contribution was cancelled.';
 
   /**
+   * @var int[]
+   */
+  private static $recurIDsBeingCancelled = [];
+
+  /**
    * @var \CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification
    */
   private $classification;
@@ -46,6 +51,16 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
   }
 
   /**
+   * Is this recurring contribution being cancelled right now?
+   *
+   * Membership Extras works the status of a payment plan out again whenever it
+   * is saved, which would undo the cancellation.
+   */
+  public static function isCancelling(int $recurID): bool {
+    return in_array($recurID, self::$recurIDsBeingCancelled, TRUE);
+  }
+
+  /**
    * @throws \CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationException
    */
   public function process(): void {
@@ -55,6 +70,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
     (new PaymentPlanActivityTypes())->create();
 
     $transaction = new CRM_Core_Transaction(TRUE);
+    self::$recurIDsBeingCancelled = $this->classification->getRecurIDsToCancel();
     try {
       $membershipsBefore = $this->getMemberships();
       $this->checkEndDate($membershipsBefore);
@@ -86,6 +102,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
     }
     finally {
       $transaction->commit();
+      self::$recurIDsBeingCancelled = [];
     }
   }
 
@@ -152,6 +169,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
    */
   private function cancelMemberships(): void {
     $newEndDate = $this->answers->getNewEndDate();
+    $endedBefore = $this->getEndedMembershipValues();
     foreach ($this->classification->getMembershipIDs() as $membershipID) {
       $membership = $this->getMemberships()[$membershipID] ?? NULL;
       if ($membership === NULL || $this->hasEnded($membership)) {
@@ -169,26 +187,8 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
       if ($newEndDate !== NULL && (empty($membership['end_date']) || $membership['end_date'] > $newEndDate)) {
         $params['end_date'] = $newEndDate;
       }
-    $endedBefore = $this->getEndedMembershipValues();
       civicrm_api3('Membership', 'create', $params);
     }
-  }
-
-  /**
-   * Takes the memberships off the recurring contribution.
-   *
-   * CiviCRM shows "Auto-renew error" on a membership that points at a cancelled
-   * one. Saved with SQL, as core does for this field, because saving the
-   * membership would work its status out again from its dates.
-   *
-   * A membership can point at something else that is still active and is not
-   * cancelled here. It keeps that link.
-   */
-  private function detachMemberships(): void {
-    $linkedRecurIDs = array_filter(array_map('intval', array_column($this->getMemberships(), 'contribution_recur_id')));
-    $others = array_values(array_diff($linkedRecurIDs, $this->classification->getRecurIDsToCancel()));
-    $recurIDs = array_diff($linkedRecurIDs, RecurringContributionHelper::filterActive($others));
-    if (empty($recurIDs)) {
 
     $endedNow = $this->getEndedMembershipValues();
     foreach ($endedBefore as $membershipID => $values) {
@@ -217,6 +217,23 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
         [1 => [implode(',', $endedIDs), 'CommaSeparatedIntegers']]
       )->fetchAll(), NULL, 'id')
     );
+  }
+
+  /**
+   * Takes the memberships off the recurring contribution.
+   *
+   * CiviCRM shows "Auto-renew error" on a membership that points at a cancelled
+   * one. Saved with SQL, as core does for this field, because saving the
+   * membership would work its status out again from its dates.
+   *
+   * A membership can point at something else that is still active and is not
+   * cancelled here. It keeps that link.
+   */
+  private function detachMemberships(): void {
+    $linkedRecurIDs = array_filter(array_map('intval', array_column($this->getMemberships(), 'contribution_recur_id')));
+    $others = array_values(array_diff($linkedRecurIDs, $this->classification->getRecurIDsToCancel()));
+    $recurIDs = array_diff($linkedRecurIDs, RecurringContributionHelper::filterActive($others));
+    if (empty($recurIDs)) {
       return;
     }
 
