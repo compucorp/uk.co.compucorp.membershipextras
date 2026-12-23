@@ -227,6 +227,23 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $this->assertStringContainsString('has been sent to GoCardless and may still be collected', $notices[1]['text']);
   }
 
+  /**
+   * GoCardless is only contacted for the latest period.
+   */
+  public function testEarlierPeriodWithASubscription(): void {
+    [$oldPlanID, $newPlanID] = $this->createRenewedPlan($this->createContact(), $this->createMembershipType());
+    $this->usageOf[$oldPlanID] = ['provider' => 'gocardless', 'has_mandate' => TRUE, 'has_subscription' => TRUE, 'used_by' => [$oldPlanID]];
+
+    $content = $this->getContent($newPlanID);
+
+    $this->assertSame([
+      'type' => FormContent::WARNING,
+      'lead' => "Subscription of plan #{$oldPlanID} not stopped:",
+      'text' => 'GoCardless goes on collecting it. Cancel the subscription in GoCardless too.',
+    ], $content->getNotices()[1]);
+    $this->assertContains("GoCardless not contacted for plan #{$oldPlanID}, its subscription stays active", $this->getConfirmLines($content));
+  }
+
   public function testManualDirectDebitHasNoSubmittedNotice(): void {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     $this->useMandate('manual_direct_debit', [$planID]);

@@ -137,6 +137,13 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
       if ($submitted) {
         $notices[] = ['type' => self::WARNING, 'lead' => ts('Already submitted on plan #%1:', [1 => $planID]), 'text' => $submitted];
       }
+      if (in_array($planID, $this->mandate->getEarlierPlanIDsStillCollected(), TRUE)) {
+        $notices[] = [
+          'type' => self::WARNING,
+          'lead' => ts('Subscription of plan #%1 not stopped:', [1 => $planID]),
+          'text' => ts('GoCardless goes on collecting it. Cancel the subscription in GoCardless too.'),
+        ];
+      }
     }
 
     if ($this->mandate->getOutcome() === Mandate::OUTCOME_KEPT) {
@@ -354,6 +361,9 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_FormContent
     $add(Wording::describeMandate($this->mandate));
     foreach ($this->classification->getEarlierOpenPlanIDs() as $planID) {
       $add(ts('Earlier plan #%1 set to Cancelled, auto-renew off', [1 => $planID]));
+    }
+    foreach (Wording::describeEarlierSubscriptions($this->mandate) as $text) {
+      $add($text);
     }
     if ($this->classification->isOldPeriod()) {
       $add(ts('Plan #%1 and the memberships unchanged', [1 => $this->classification->getCurrentPlanID()]));
