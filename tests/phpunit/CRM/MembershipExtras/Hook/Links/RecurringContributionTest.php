@@ -46,6 +46,25 @@ class CRM_MembershipExtras_Hook_Links_RecurringContributionTest extends BaseHead
     $this->assertEquals('civicrm/recurring-contribution/cancel', $this->links[0]['url']);
   }
 
+  /**
+   * @dataProvider provideInactiveStatuses
+   */
+  public function testCancelLinkRemovedWhenThereIsNothingLeftToCancel(string $status) {
+    $mask = CRM_Core_Action::UPDATE;
+    $recurringContribution = $this->createSupportedPaymentPlan();
+    $statusID = CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $status);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET contribution_status_id = {$statusID} WHERE id = {$recurringContribution['id']}");
+
+    $hook = new RecurringContributionHook($recurringContribution['id'], $this->links, $mask);
+    $hook->alterLinks();
+
+    $this->assertNotContains('Cancel', array_column($this->links, 'name'));
+  }
+
+  public function provideInactiveStatuses(): array {
+    return [['Cancelled'], ['Completed'], ['Failed']];
+  }
+
   private function createNonSupportedPaymentPlan($params = []) {
     $contact = ContactFabricator::fabricate();
     $params = array_merge([

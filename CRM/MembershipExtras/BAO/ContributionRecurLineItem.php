@@ -48,4 +48,27 @@ class CRM_MembershipExtras_BAO_ContributionRecurLineItem extends CRM_MembershipE
     ]);
   }
 
+  /**
+   * Gets the SQL condition for the lines of a plan's latest period.
+   *
+   * An annual plan is used again every year. Its renewal ends the lines of the
+   * old period and adds new ones, but only for what renews. What doesn't renew
+   * keeps its ended line, so is_removed alone doesn't tell that it has left the
+   * plan. Neither does the end date, because the lines of a cancelled plan have
+   * one too. That can even be before their own start date, when a plan that was
+   * renewed early is cancelled before the new period starts.
+   *
+   * @param string $alias
+   *   The alias of membershipextras_subscription_line in the query.
+   */
+  public static function getLatestPeriodCondition(string $alias): string {
+    return "{$alias}.is_removed = 0 AND NOT EXISTS (
+      SELECT 1 FROM membershipextras_subscription_line newer
+       WHERE newer.contribution_recur_id = {$alias}.contribution_recur_id
+         AND newer.is_removed = 0
+         AND newer.start_date > {$alias}.end_date
+         AND ({$alias}.start_date IS NULL OR newer.start_date > {$alias}.start_date)
+    )";
+  }
+
 }

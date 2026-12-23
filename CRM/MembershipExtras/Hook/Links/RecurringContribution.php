@@ -1,5 +1,6 @@
 <?php
 
+use CRM_MembershipExtras_Helper_RecurringContributionHelper as RecurringContributionHelper;
 use CRM_MembershipExtras_Service_SupportedPaymentProcessors as SupportedPaymentProcessors;
 
 /**
@@ -69,11 +70,18 @@ class CRM_MembershipExtras_Hook_Links_RecurringContribution {
   /**
    * Alters 'Cancel' action link to use a custom form, instead of CiviCRM's
    * default enable/disable weird control.
+   *
+   * The link is removed when there is nothing left to cancel.
    */
   public function alterLinks() {
-    foreach ($this->links as &$actionLink) {
+    foreach ($this->links as $key => &$actionLink) {
       $isSupportedPaymentPlan = $this->isSupportedPaymentPlan();
       if ($actionLink['name'] == 'Cancel' && $isSupportedPaymentPlan) {
+        if (!RecurringContributionHelper::filterActive([$this->recurringContributionID])) {
+          unset($this->links[$key]);
+          continue;
+        }
+
         unset($actionLink['ref']);
         $actionLink['url'] = 'civicrm/recurring-contribution/cancel';
         $actionLink['qs'] = 'reset=1&crid=%%crid%%&cid=%%cid%%&context=contribution';

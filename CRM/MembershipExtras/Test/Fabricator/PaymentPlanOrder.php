@@ -1,4 +1,5 @@
 <?php
+use CRM_MembershipExtras_Helper_LatestPaymentPlan as LatestPaymentPlan;
 use CRM_MembershipExtras_Test_Fabricator_RecurringContribution as RecurringContributionFabricator;
 use CRM_MembershipExtras_Test_Fabricator_RecurringLineItem as RecurringLineItemFabricator;
 use CRM_MembershipExtras_Test_Fabricator_LineItem as LineItemFabricator;
@@ -116,8 +117,8 @@ class CRM_MembershipExtras_Test_Fabricator_PaymentPlanOrder {
 
     $isActivePaymentPlanFieldId = civicrm_api3('CustomField', 'get', [
       'sequential' => 1,
-      'custom_group_id' => 'payment_plan_extra_attributes',
-      'name' => 'is_active',
+      'custom_group_id' => LatestPaymentPlan::CUSTOM_GROUP,
+      'name' => LatestPaymentPlan::CUSTOM_FIELD,
     ])['id'];
 
     $paymentSchemeFieldId = civicrm_api3('CustomField', 'get', [
