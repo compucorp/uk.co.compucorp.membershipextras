@@ -256,6 +256,15 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->assertSame('In Progress', $this->getPlan($planID)['contribution_status_id:name']);
   }
 
+  public function testPlanWithoutAStatusCanBeCancelled() {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $this->setPlanStatus($planID, NULL);
+
+    $this->cancel($planID, new Answers());
+
+    $this->assertSame('Cancelled', $this->getPlan($planID)['contribution_status_id:name']);
+  }
+
   public function testInheritedMembershipFollows() {
     [$planID, $membershipID, $inheritedID, $employeeID] = $this->createPlanWithInheritedMembership();
 
