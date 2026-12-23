@@ -151,6 +151,16 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->assertSame('Cancelled', $this->getPlan($planID)['contribution_status_id:name']);
   }
 
+  public function testEndDateCanBeTheStartDate() {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $membershipID = $this->getMembershipIDsOnPlan($planID)[0];
+    $startDate = $this->getMembership($membershipID)['start_date'];
+
+    $this->cancel($planID, new Answers(Answers::REASON_LEAVING, Answers::END_DATE_OTHER, $startDate));
+
+    $this->assertSame($startDate, $this->getMembership($membershipID)['end_date']);
+  }
+
   public function testEndDateToday() {
     $contactID = $this->createContact();
     $types = [$this->createMembershipType('Gold'), $this->createMembershipType('Student'), $this->createMembershipType('Associate'), $this->createMembershipType('Life')];
