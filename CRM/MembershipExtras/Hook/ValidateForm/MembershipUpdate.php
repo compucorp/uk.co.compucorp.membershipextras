@@ -137,7 +137,7 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdate {
   private function isCancelled(array $recurringContribution): bool {
     $cancelledStatusID = CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', 'Cancelled');
 
-    return (int) $recurringContribution['contribution_status_id'] === (int) $cancelledStatusID;
+    return (int) ($recurringContribution['contribution_status_id'] ?? 0) === (int) $cancelledStatusID;
   }
 
   /**

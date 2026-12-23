@@ -35,14 +35,14 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdateTest extends BaseHe
   /**
    * @dataProvider getPlanStatusesThatBlockTheChange
    */
-  public function testMembershipTypeCannotBeChangedWhileThePlanIsNotCancelled(string $status) {
+  public function testMembershipTypeCannotBeChangedWhileThePlanIsNotCancelled(?string $status) {
     $errors = $this->validateTypeChange($this->createMembershipOnPlan($status), $this->otherMembershipType['id']);
 
     $this->assertStringContainsString('part of an ongoing payment plan', $errors['membership_type_id']);
   }
 
   public function getPlanStatusesThatBlockTheChange(): array {
-    return [['Pending'], ['In Progress'], ['Overdue'], ['Completed'], ['Failed']];
+    return [['Pending'], ['In Progress'], ['Overdue'], ['Completed'], ['Failed'], 'no status' => [NULL]];
   }
 
   public function testOtherChangesAreAllowedWhileThePlanIsInProgress() {
@@ -61,7 +61,7 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdateTest extends BaseHe
     return $errors;
   }
 
-  private function createMembershipOnPlan(string $planStatus): int {
+  private function createMembershipOnPlan(?string $planStatus): int {
     $priceFieldValue = civicrm_api3('PriceFieldValue', 'get', [
       'sequential' => 1,
       'membership_type_id' => $this->membershipType['id'],
@@ -84,7 +84,7 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdateTest extends BaseHe
 
     // With SQL, because the extension works the status out again when a plan is
     // saved. A cancellation also detaches the membership from the plan.
-    $statusID = (int) CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $planStatus);
+    $statusID = $planStatus === NULL ? 'NULL' : (int) CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $planStatus);
     CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET contribution_status_id = {$statusID} WHERE id = {$planID}");
     if ($planStatus === 'Cancelled') {
       CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = NULL WHERE id = {$membershipID}");
