@@ -55,6 +55,9 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdate {
   /**
    * Checks if the membership was paid for with a payment plan.
    *
+   * A Cancelled plan doesn't count. Its instalments can't be managed any more,
+   * so the membership type can only be changed on the membership.
+   *
    * @return bool
    *   TRUE if membership is part of a payment plan, FALSE otherwise.
    *
@@ -68,6 +71,10 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdate {
     }
 
     $recurringContribution = $this->getRecurringContribution($contribution['contribution_id.contribution_recur_id']);
+    if ($this->isCancelled($recurringContribution)) {
+      return FALSE;
+    }
+
     $processorID = CRM_Utils_Array::value('payment_processor_id', $recurringContribution);
     $isSupportedPaymentPlan = SupportedPaymentProcessors::isSupportedPaymentProcessor($processorID);
 
@@ -125,6 +132,12 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdate {
     return civicrm_api3('ContributionRecur', 'getsingle', [
       'id' => $recurringContributionID,
     ]);
+  }
+
+  private function isCancelled(array $recurringContribution): bool {
+    $cancelledStatusID = CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', 'Cancelled');
+
+    return (int) $recurringContribution['contribution_status_id'] === (int) $cancelledStatusID;
   }
 
   /**
