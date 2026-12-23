@@ -160,17 +160,36 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_MandateTest
     $this->assertTrue($mandate->isStoppedByProvider());
   }
 
+  /**
+   * Otherwise a later failure would tell staff that the provider has stopped
+   * collecting.
+   *
+   * @dataProvider provideWhatThereIsToStop
+   */
+  public function testProviderHasOnlyStoppedWhatThereWas(array $usage, bool $isShared, bool $isStopped) {
+    $planID = $this->createPlanWithPaymentProvider();
+    $donationID = $this->createRecurringContribution($this->createContact());
+    $this->usage = $usage + ['provider' => 'gocardless', 'used_by' => $isShared ? [$planID, $donationID] : [$planID]];
+    $this->isProcessed = TRUE;
+
+    $mandate = $this->getMandate($planID);
+    $mandate->cancel();
+
+    $this->assertSame($isStopped, $mandate->isStoppedByProvider());
+  }
+
+  public function provideWhatThereIsToStop(): array {
+    return [
+      'no mandate' => [['has_mandate' => FALSE], FALSE, FALSE],
+      'subscription without a stored mandate' => [['has_mandate' => FALSE, 'has_subscription' => TRUE], FALSE, TRUE],
+      'mandate that is kept' => [['has_mandate' => TRUE], TRUE, FALSE],
+      'subscription on a mandate that is kept' => [['has_mandate' => TRUE, 'has_subscription' => TRUE], TRUE, TRUE],
+    ];
+  }
+
   private function createPlanWithPaymentProvider(): int {
-    $processor = civicrm_api3('PaymentProcessor', 'create', [
-      'name' => 'Not Manual',
-      'payment_processor_type_id' => 'Dummy',
-      'class_name' => 'Payment_Dummy',
-      'financial_account_id' => $this->getFinancialAccountID('Deposit Bank Account'),
-      'is_recur' => 1,
-      'domain_id' => 1,
-    ]);
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
-    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET payment_processor_id = {$processor['id']} WHERE id = {$planID}");
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution_recur SET payment_processor_id = {$this->createPaymentProvider()} WHERE id = {$planID}");
 
     return $planID;
   }

@@ -25,6 +25,11 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
   private const CONTRIBUTION_CANCEL_REASON = 'Cancelled because related recurring contribution was cancelled.';
 
   /**
+   * @var int[]
+   */
+  private static $recurIDsBeingCancelled = [];
+
+  /**
    * @var \CRM_MembershipExtras_Service_RecurringContributionCancellation_Classification
    */
   private $classification;
@@ -46,6 +51,16 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
   }
 
   /**
+   * Is this recurring contribution being cancelled right now?
+   *
+   * Membership Extras works the status of a payment plan out again whenever it
+   * is saved, which would undo the cancellation.
+   */
+  public static function isCancelling(int $recurID): bool {
+    return in_array($recurID, self::$recurIDsBeingCancelled, TRUE);
+  }
+
+  /**
    * @throws \CRM_MembershipExtras_Service_RecurringContributionCancellation_CancellationException
    */
   public function process(): void {
@@ -55,6 +70,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
     (new PaymentPlanActivityTypes())->create();
 
     $transaction = new CRM_Core_Transaction(TRUE);
+    self::$recurIDsBeingCancelled = $this->classification->getRecurIDsToCancel();
     try {
       $membershipsBefore = $this->getMemberships();
       $this->checkEndDate($membershipsBefore);
@@ -86,6 +102,7 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
     }
     finally {
       $transaction->commit();
+      self::$recurIDsBeingCancelled = [];
     }
   }
 
@@ -147,10 +164,12 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
    *
    * Core passes the status and dates of a membership on to the ones inherited
    * from it. Each one is read again here, so an inherited one is only saved
-   * when that didn't happen.
+   * when that didn't happen. It does so for one that had already ended too, so
+   * that is put back.
    */
   private function cancelMemberships(): void {
     $newEndDate = $this->answers->getNewEndDate();
+    $endedBefore = $this->getEndedMembershipValues();
     foreach ($this->classification->getMembershipIDs() as $membershipID) {
       $membership = $this->getMemberships()[$membershipID] ?? NULL;
       if ($membership === NULL || $this->hasEnded($membership)) {
@@ -170,6 +189,34 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor {
       }
       civicrm_api3('Membership', 'create', $params);
     }
+
+    $endedNow = $this->getEndedMembershipValues();
+    foreach ($endedBefore as $membershipID => $values) {
+      if (isset($endedNow[$membershipID]) && $endedNow[$membershipID] !== $values) {
+        civicrm_api3('Membership', 'create', $values + ['skipStatusCal' => 1]);
+      }
+    }
+  }
+
+  /**
+   * Reads what core copies to an inherited membership.
+   *
+   * @return array[]
+   *   Of the memberships that have ended, keyed by membership ID.
+   */
+  private function getEndedMembershipValues(): array {
+    $endedIDs = array_keys(array_filter($this->getMemberships(), [$this, 'hasEnded']));
+    if (empty($endedIDs)) {
+      return [];
+    }
+
+    return array_map(
+      fn($values) => array_map(fn($value) => $value ?? '', $values),
+      array_column(CRM_Core_DAO::executeQuery(
+        'SELECT id, status_id, is_override, status_override_end_date, join_date, start_date, end_date FROM civicrm_membership WHERE id IN (%1)',
+        [1 => [implode(',', $endedIDs), 'CommaSeparatedIntegers']]
+      )->fetchAll(), NULL, 'id')
+    );
   }
 
   /**
