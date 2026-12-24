@@ -89,6 +89,11 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecur {
     ) {
       $this->rectifyPaymentPlanStatus();
     }
+
+    // Comes last, because the status can still change above.
+    if ($this->operation == 'edit' && $isSupportedPaymentPlan && $this->isPlanBeingCancelled()) {
+      $this->params['auto_renew'] = 0;
+    }
   }
 
   private function calculateCycleDay() {
@@ -128,17 +133,60 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecur {
    * @return bool
    */
   private function isCancelledPlanBeingCompleted() {
-    if (empty($this->params['contribution_status_id'])) {
-      return FALSE;
+    return $this->getCurrentPlanStatus() === 'Cancelled'
+      && $this->getNewPlanStatus() === PaymentPlanStatusCalculator::CONTRIBUTION_STATUS_COMPLETED;
+  }
+
+  /**
+   * Checks if a payment plan that isn't cancelled yet is being cancelled.
+   *
+   * A plan that is already cancelled doesn't count, so staff can still turn its
+   * auto-renew back on.
+   *
+   * @return bool
+   */
+  private function isPlanBeingCancelled() {
+    return $this->getCurrentPlanStatus() !== 'Cancelled' && $this->getNewPlanStatus() === 'Cancelled';
+  }
+
+  /**
+   * Gets the name of the status the plan has now.
+   *
+   * @return string|null
+   */
+  private function getCurrentPlanStatus() {
+    return $this->getPlanStatusName($this->recurringContribution['contribution_status_id'] ?? NULL);
+  }
+
+  /**
+   * Gets the name of the status the plan is being saved with.
+   *
+   * @return string|null
+   *   NULL if the status isn't being saved.
+   */
+  private function getNewPlanStatus() {
+    return $this->getPlanStatusName($this->params['contribution_status_id'] ?? NULL);
+  }
+
+  /**
+   * Gets the name of a plan status.
+   *
+   * Plan statuses come from the recurring contribution status options, not the
+   * contribution ones (CIVIMM-593).
+   *
+   * @param int|string|null $status
+   *   The status ID, or its name.
+   *
+   * @return string|null
+   */
+  private function getPlanStatusName($status) {
+    if (empty($status)) {
+      return NULL;
     }
 
-    // Plan statuses come from the recurring contribution status options, not
-    // the contribution ones (CIVIMM-593).
     $planStatuses = CRM_Contribute_BAO_ContributionRecur::buildOptions('contribution_status_id', 'validate');
-    $currentStatus = $planStatuses[$this->recurringContribution['contribution_status_id']] ?? NULL;
-    $newStatus = $planStatuses[$this->params['contribution_status_id']] ?? $this->params['contribution_status_id'];
 
-    return $currentStatus === 'Cancelled' && $newStatus === PaymentPlanStatusCalculator::CONTRIBUTION_STATUS_COMPLETED;
+    return $planStatuses[$status] ?? $status;
   }
 
   private function keepPaymentPlanCancelled() {
