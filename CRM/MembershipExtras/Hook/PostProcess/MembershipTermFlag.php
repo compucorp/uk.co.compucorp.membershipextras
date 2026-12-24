@@ -46,14 +46,38 @@ class CRM_MembershipExtras_Hook_PostProcess_MembershipTermFlag {
     }
 
     $contributionID = (int) ($form->_values['contribution_id'] ?? 0);
-    $membershipIDs = $form->_params['createdMembershipIDs'] ?? [];
-    if (empty($contributionID) || empty($membershipIDs) || !self::isContributionPending($contributionID)) {
+    if (empty($contributionID) || !self::isContributionPending($contributionID)) {
       return;
     }
 
-    foreach ($membershipIDs as $membershipID) {
-      MembershipTermFlag::createForContribution($contributionID, (int) $membershipID, MembershipTermFlag::SOURCE_CONTRIBUTION_PAGE);
+    foreach (self::getMembershipsPaidBy($contributionID) as $membershipID) {
+      MembershipTermFlag::createForContribution($contributionID, $membershipID, MembershipTermFlag::SOURCE_CONTRIBUTION_PAGE);
     }
+  }
+
+  /**
+   * Gets the memberships on a contribution's line items.
+   *
+   * The form's createdMembershipIDs can't be used: since CiviCRM 6.20 it only
+   * has the memberships that the page created, not the ones it renews.
+   *
+   * @param int $contributionID
+   *
+   * @return int[]
+   */
+  private static function getMembershipsPaidBy(int $contributionID): array {
+    $lineItem = CRM_Core_DAO::executeQuery(
+      "SELECT DISTINCT entity_id FROM civicrm_line_item
+        WHERE contribution_id = %1 AND entity_table = 'civicrm_membership' AND entity_id IS NOT NULL",
+      [1 => [$contributionID, 'Integer']]
+    );
+
+    $membershipIDs = [];
+    while ($lineItem->fetch()) {
+      $membershipIDs[] = (int) $lineItem->entity_id;
+    }
+
+    return $membershipIDs;
   }
 
   /**
