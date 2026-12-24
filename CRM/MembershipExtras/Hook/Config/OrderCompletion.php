@@ -120,7 +120,9 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
    * Does the payment pay for a term that the membership didn't get yet?
    */
   public static function hasUnpaidTerm(int $membershipID): bool {
-    return isset(self::getCurrentOrder()['flags'][$membershipID]);
+    $order = self::getCurrentOrder();
+
+    return isset($order['flags'][$membershipID]) || in_array($membershipID, $order['dated_by_form'] ?? [], TRUE);
   }
 
   /**
@@ -165,7 +167,8 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
     $isPlanCancelled = $planStatus === 'Cancelled';
 
     $flags = $isPlanCancelled ? [] : self::lockUsableFlags($contributionID, $recurringContributionID, $memberships);
-    $protected = array_keys($isPlanCancelled ? $memberships : array_diff_key(self::getCancelled($memberships), $flags));
+    $datedByForm = $isPlanCancelled ? [] : self::getMembershipsDatedByForm($contributionID);
+    $protected = array_keys($isPlanCancelled ? $memberships : array_diff_key(self::getCancelled($memberships), $flags, array_flip($datedByForm)));
 
     $stack = &self::getStack();
     $stack[] = [
@@ -175,6 +178,7 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
       'protected' => $protected,
       'cancelled_registrations' => self::getCancelledRegistrations($contributionID),
       'flags' => $flags,
+      'dated_by_form' => $datedByForm,
       'allowed' => [],
       'is_renewing' => TRUE,
     ];
@@ -198,7 +202,7 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
       return;
     }
 
-    foreach (array_keys($order['allowed']) as $membershipID) {
+    foreach (array_keys(array_intersect_key($order['allowed'], $order['flags'])) as $membershipID) {
       self::useFlagIfTermWasAdded($order, $membershipID);
     }
 
@@ -363,6 +367,39 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
 
     return MembershipTermFlag::lockUnusedFlags($contributionID, $recurringContributionID, array_keys($live))
       + MembershipTermFlag::lockUnusedFlags($contributionID, $recurringContributionID, array_keys($cancelled), TRUE);
+  }
+
+  /**
+   * Gets the memberships that a core form renews with this payment.
+   *
+   * Since CiviCRM 6.20 a renewal that staff record as paid is saved as an
+   * unpaid order first. The form keeps the renewal's new dates on the line item
+   * and core applies them when the payment that follows completes the order, so
+   * the membership didn't get its term yet. Before 6.20 the form changed the
+   * dates itself.
+   *
+   * @return int[]
+   */
+  private static function getMembershipsDatedByForm(int $contributionID): array {
+    if (!class_exists('\Civi\Api4\OrderCompletionMetadata')) {
+      return [];
+    }
+
+    $lineItems = \Civi\Api4\LineItem::get(FALSE)
+      ->addSelect('entity_id', 'completion.metadata')
+      ->addJoin('OrderCompletionMetadata AS completion', 'INNER', ['completion.line_item_id', '=', 'id'])
+      ->addWhere('contribution_id', '=', $contributionID)
+      ->addWhere('entity_table', '=', 'civicrm_membership')
+      ->execute();
+
+    $membershipIDs = [];
+    foreach ($lineItems as $lineItem) {
+      if (!empty($lineItem['completion.metadata']['entity']['end_date'])) {
+        $membershipIDs[] = (int) $lineItem['entity_id'];
+      }
+    }
+
+    return $membershipIDs;
   }
 
   /**
