@@ -90,7 +90,7 @@ class CRM_MembershipExtras_Service_LatePaymentActivity {
 
     $details = [
       ts('Amount: %1', [1 => CRM_Utils_Money::format(self::getAmount($contributionID, (float) $contribution['total_amount']), $contribution['currency'])]),
-      ts('Charge date: %1', [1 => CRM_Utils_Date::customFormat($chargeDate, '%d %B %Y')]),
+      ts('Charge date: %1', [1 => CRM_Utils_Date::customFormat(self::getStoredPaymentDate($contributionID, (float) $contribution['total_amount']) ?? $chargeDate, '%d %B %Y')]),
       ts('Instalment: contribution %1, due %2', [
         1 => $contributionID,
         2 => CRM_Utils_Date::customFormat($contribution['receive_date'], '%d %B %Y'),
@@ -128,9 +128,24 @@ class CRM_MembershipExtras_Service_LatePaymentActivity {
     return (float) (self::getLastPayment($contributionID)['total_amount'] ?? 0);
   }
 
+  /**
+   * Gets the date of the payment that completes the contribution, if it is
+   * stored already, see getAmount().
+   *
+   * On CiviCRM 6.20 Payment.create doesn't pass the date of the payment on
+   * when it completes the contribution, so the event says today.
+   */
+  private static function getStoredPaymentDate(int $contributionID, float $contributionTotal): ?string {
+    if (CRM_Contribute_BAO_Contribution::getContributionBalance($contributionID, $contributionTotal) > 0) {
+      return NULL;
+    }
+
+    return self::getLastPayment($contributionID)['trxn_date'] ?? NULL;
+  }
+
   private static function getLastPayment(int $contributionID): array {
     $payments = CRM_Core_DAO::executeQuery(
-      "SELECT ft.total_amount, ft.payment_instrument_id
+      "SELECT ft.total_amount, ft.payment_instrument_id, ft.trxn_date
          FROM civicrm_financial_trxn ft
          JOIN civicrm_entity_financial_trxn eft ON eft.financial_trxn_id = ft.id
         WHERE eft.entity_table = 'civicrm_contribution'

@@ -167,7 +167,7 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
     $isPlanCancelled = $planStatus === 'Cancelled';
 
     $flags = $isPlanCancelled ? [] : self::lockUsableFlags($contributionID, $recurringContributionID, $memberships);
-    $datedByForm = $isPlanCancelled ? [] : self::getMembershipsDatedByForm($contributionID);
+    $datedByForm = $isPlanCancelled ? [] : self::getMembershipsDatedByForm($contributionID, $memberships);
     $protected = array_keys($isPlanCancelled ? $memberships : array_diff_key(self::getCancelled($memberships), $flags, array_flip($datedByForm)));
 
     $stack = &self::getStack();
@@ -378,9 +378,14 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
    * the membership didn't get its term yet. Before 6.20 the form changed the
    * dates itself.
    *
+   * Batch entry keeps the dates there as well, but it has already given them to
+   * the membership, and its order can stay unpaid for long. So the dates only
+   * count when they are later than the ones that the membership has now. A
+   * cancelled membership never counts: the form gives it no term either.
+   *
    * @return int[]
    */
-  private static function getMembershipsDatedByForm(int $contributionID): array {
+  private static function getMembershipsDatedByForm(int $contributionID, array $memberships): array {
     if (!class_exists('\Civi\Api4\OrderCompletionMetadata')) {
       return [];
     }
@@ -393,9 +398,13 @@ class CRM_MembershipExtras_Hook_Config_OrderCompletion {
       ->execute();
 
     $membershipIDs = [];
+    $renewable = array_diff_key($memberships, self::getCancelled($memberships));
     foreach ($lineItems as $lineItem) {
-      if (!empty($lineItem['completion.metadata']['entity']['end_date'])) {
-        $membershipIDs[] = (int) $lineItem['entity_id'];
+      $membershipID = (int) $lineItem['entity_id'];
+      $endDate = $lineItem['completion.metadata']['entity']['end_date'] ?? NULL;
+      $endDateNow = $renewable[$membershipID]['end_date'] ?? NULL;
+      if (!empty($endDate) && !empty($endDateNow) && strtotime($endDate) > strtotime($endDateNow)) {
+        $membershipIDs[] = $membershipID;
       }
     }
 
