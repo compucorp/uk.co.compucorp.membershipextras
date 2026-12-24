@@ -136,7 +136,7 @@ class CRM_MembershipExtras_Service_MembershipEndDateCalculatorTest extends BaseH
 
     foreach ($this->fixedMembershipScenarios as $scenarioName => $scenario) {
       $membershiptType = MembershipTypeFabricator::fabricate([
-        'name' => 'Test Fixed Membership',
+        'name' => 'Test Fixed Membership - ' . $scenarioName,
         'period_type' => 'fixed',
         'minimum_fee' => 0,
         'duration_unit' => 'year',

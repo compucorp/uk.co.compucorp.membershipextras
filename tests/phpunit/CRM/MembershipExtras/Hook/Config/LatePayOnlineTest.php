@@ -72,6 +72,21 @@ class CRM_MembershipExtras_Hook_Config_LatePayOnlineTest extends CRM_MembershipE
     $this->assertCount(1, $this->getLatePaymentActivities($contributionID));
   }
 
+  /**
+   * Someone signs up, chooses to pay later and then pays with the link in their
+   * invoice.
+   */
+  public function testPendingMembershipStartsWhenItsInvoiceIsPaid(): void {
+    $membership = $this->createMembership('+1 month', ['status_id' => 'Pending', 'skipStatusCal' => 1]);
+    $contributionID = $this->createUnpaidContribution([$membership]);
+
+    $this->payOnline($contributionID);
+
+    $this->assertPaymentRecorded($contributionID);
+    $this->assertContains($this->getMembership($membership['id'])['status_id:name'], ['New', 'Current']);
+    $this->assertCount(0, $this->getLatePaymentActivities($contributionID));
+  }
+
   public function testInvoiceOfLiveMembershipIsPaidAsBefore(): void {
     $before = $this->createMembership('+1 month');
     $contributionID = $this->createUnpaidContribution([$before]);

@@ -300,6 +300,36 @@ class CRM_MembershipExtras_Hook_Config_LatePaymentTest extends CRM_MembershipExt
   }
 
   /**
+   * Batch entry and the Renew form keep the new dates on the line item since
+   * CiviCRM 6.20. A batch renewal can stay unpaid for long, and the membership
+   * can be cancelled in the meantime.
+   */
+  public function testDatesKeptByFormDoNotReviveMembershipCancelledSince(): void {
+    if (!class_exists('\Civi\Api4\OrderCompletionMetadata')) {
+      $this->markTestSkipped('Only CiviCRM 6.20 and later keep the dates on the line item.');
+    }
+    $membership = $this->createMembership('+1 month');
+    $contributionID = $this->createUnpaidContribution([$membership]);
+    $lineItemID = \Civi\Api4\LineItem::get(FALSE)
+      ->addWhere('contribution_id', '=', $contributionID)
+      ->execute()
+      ->single()['id'];
+    \Civi\Api4\OrderCompletionMetadata::create(FALSE)
+      ->addValue('contribution_id', $contributionID)
+      ->addValue('line_item_id', $lineItemID)
+      ->addValue('metadata', ['entity' => ['end_date' => date('Y-m-d', strtotime($membership['end_date'] . ' +1 year'))]])
+      ->execute();
+    $this->endMembership($membership['id']);
+    $before = $this->getMembershipRecords($membership['id']);
+
+    $this->payLate($contributionID);
+
+    $this->assertPaymentRecorded($contributionID);
+    $this->assertEquals($before, $this->getMembershipRecords($membership['id']));
+    $this->assertCount(1, $this->getLatePaymentActivities($contributionID));
+  }
+
+  /**
    * @dataProvider getPaymentRoutes
    */
   public function testCancelledRegistrationStaysCancelled(string $route): void {

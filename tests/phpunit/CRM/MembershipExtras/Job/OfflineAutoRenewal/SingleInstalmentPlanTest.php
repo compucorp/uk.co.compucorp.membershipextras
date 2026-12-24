@@ -674,7 +674,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
     ];
     $paymentPlan = PaymentPlanOrderFabricator::fabricate($paymentPlanMembershipOrder);
     $this->addRenewableNewMembershipToNextPeriodOnly($paymentPlan, [
-      'name' => 'Test New Rolling Membership',
+      'name' => uniqid('Test New Rolling Membership '),
       'period_type' => 'rolling',
       'minimum_fee' => 1200,
       'duration_interval' => 1,
@@ -697,14 +697,14 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
 
   public function testRenewalWithMultipleLinesNotRenewingOnCurrentPeriodAndNewMembershipForNextPeriod() {
     $mainMembershipType = $this->createMembershipType([
-      'name' => 'Main Rolling Membership',
+      'name' => uniqid('Main Rolling Membership '),
       'period_type' => 'rolling',
       'minimum_fee' => 60,
       'duration_interval' => 6,
       'duration_unit' => 'month',
     ]);
     $addOnMembershipType = $this->createMembershipType([
-      'name' => 'Add-on Rolling Membership',
+      'name' => uniqid('Add-on Rolling Membership '),
       'period_type' => 'rolling',
       'minimum_fee' => 120,
       'duration_interval' => 12,
@@ -746,7 +746,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
     ];
     $paymentPlan = PaymentPlanOrderFabricator::fabricate($paymentPlanMembershipOrder);
     $this->addRenewableNewMembershipToNextPeriodOnly($paymentPlan, [
-      'name' => 'New Rolling Membership',
+      'name' => uniqid('New Rolling Membership '),
       'period_type' => 'rolling',
       'minimum_fee' => 480,
       'duration_interval' => 1,
@@ -769,21 +769,21 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
 
   public function testRenewalWithMultipleLinesSomeRenewingOnCurrentPeriodAndNewMembershipForNextPeriod() {
     $mainMembershipType = $this->createMembershipType([
-      'name' => 'Main Rolling Membership',
+      'name' => uniqid('Main Rolling Membership '),
       'period_type' => 'rolling',
       'minimum_fee' => 60,
       'duration_interval' => 18,
       'duration_unit' => 'month',
     ]);
     $addOnMembershipType = $this->createMembershipType([
-      'name' => 'Add-on Rolling Membership',
+      'name' => uniqid('Add-on Rolling Membership '),
       'period_type' => 'rolling',
       'minimum_fee' => 120,
       'duration_interval' => 12,
       'duration_unit' => 'month',
     ]);
     $secondAddOnMembershipType = $this->createMembershipType([
-      'name' => 'Second Add-on Rolling Membership',
+      'name' => uniqid('Second Add-on Rolling Membership '),
       'period_type' => 'rolling',
       'minimum_fee' => 180,
       'duration_interval' => 6,
@@ -838,7 +838,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
     ];
     $paymentPlan = PaymentPlanOrderFabricator::fabricate($paymentPlanMembershipOrder);
     $this->addRenewableNewMembershipToNextPeriodOnly($paymentPlan, [
-      'name' => 'New Rolling Membership',
+      'name' => uniqid('New Rolling Membership '),
       'period_type' => 'rolling',
       'minimum_fee' => 1200,
       'duration_interval' => 1,
