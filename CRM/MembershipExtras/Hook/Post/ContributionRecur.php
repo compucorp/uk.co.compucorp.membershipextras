@@ -40,11 +40,37 @@ class CRM_MembershipExtras_Hook_Post_ContributionRecur {
       return;
     }
 
+    $this->turnOffAutoRenewOfCancelledPlanLines();
+
     if (!RecurringContributionHelper::isRecurringContributionLinkedToMembership($this->contributionRecurBAO->id)) {
       return;
     }
 
     $this->updateLineItemEndDates();
+  }
+
+  /**
+   * Turns auto-renew off on the lines of a cancelled plan that doesn't renew.
+   *
+   * The pre hook turns it off on the plan itself when the plan is cancelled. If
+   * staff turn it back on, the lines are left alone.
+   */
+  private function turnOffAutoRenewOfCancelledPlanLines() {
+    $planStatus = CRM_Core_PseudoConstant::getName('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $this->contributionRecurBAO->contribution_status_id);
+    if ($planStatus !== 'Cancelled' || $this->contributionRecurBAO->auto_renew) {
+      return;
+    }
+
+    $line = new CRM_MembershipExtras_DAO_ContributionRecurLineItem();
+    $line->contribution_recur_id = $this->contributionRecurBAO->id;
+    $line->auto_renew = 1;
+    $line->find();
+    while ($line->fetch()) {
+      CRM_MembershipExtras_BAO_ContributionRecurLineItem::create([
+        'id' => $line->id,
+        'auto_renew' => 0,
+      ]);
+    }
   }
 
   /**

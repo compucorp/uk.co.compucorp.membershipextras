@@ -281,6 +281,111 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecurTest extends BaseHeadlessTe
   }
 
   /**
+   * @dataProvider planFrequencyProvider
+   */
+  public function testCancellingPlanTurnsOffAutoRenewOnThePlanAndItsLines($frequency) {
+    $paymentPlan = $this->createPaymentPlan($frequency, date('Y-m-d', strtotime('+1 year')));
+    $this->setAutoRenew($paymentPlan['id'], 1);
+    $this->assertAutoRenew(1, $paymentPlan['id']);
+
+    $this->cancelPlanLikeTheCancelForm($paymentPlan['id']);
+
+    $this->assertPaymentPlanStatus('Cancelled', $paymentPlan['id']);
+    $this->assertAutoRenew(0, $paymentPlan['id']);
+  }
+
+  public function planFrequencyProvider() {
+    return [
+      'one instalment' => ['Yearly'],
+      'twelve instalments' => ['Monthly'],
+    ];
+  }
+
+  public function testCancellingFailedPlanTurnsOffAutoRenew() {
+    $paymentPlan = $this->createPaymentPlan('Yearly', date('Y-m-d', strtotime('+1 year')));
+    $this->setAutoRenew($paymentPlan['id'], 1);
+    $this->forcePaymentPlanStatus($paymentPlan['id'], 'Failed');
+
+    $this->cancelPlanLikeTheCancelForm($paymentPlan['id']);
+
+    $this->assertPaymentPlanStatus('Cancelled', $paymentPlan['id']);
+    $this->assertAutoRenew(0, $paymentPlan['id']);
+  }
+
+  /**
+   * GoCardless cancels the plan with direct SQL when its mandate is cancelled,
+   * then turns auto-renew off on the plan only.
+   */
+  public function testTurningOffAutoRenewOnCancelledPlanTurnsItOffOnTheLines() {
+    $paymentPlan = $this->createPaymentPlan('Yearly', date('Y-m-d', strtotime('+1 year')));
+    $this->setAutoRenew($paymentPlan['id'], 1);
+    $this->forcePaymentPlanStatus($paymentPlan['id'], 'Cancelled');
+
+    civicrm_api3('ContributionRecur', 'create', ['id' => $paymentPlan['id'], 'auto_renew' => 0]);
+
+    $this->assertAutoRenew(0, $paymentPlan['id']);
+  }
+
+  public function testFailedPlanKeepsAutoRenew() {
+    $paymentPlan = $this->createPaymentPlan('Yearly', date('Y-m-d', strtotime('+1 year')));
+    $this->setAutoRenew($paymentPlan['id'], 1);
+    $this->forcePaymentPlanStatus($paymentPlan['id'], 'Failed');
+
+    civicrm_api3('ContributionRecur', 'create', ['id' => $paymentPlan['id'], 'failure_count' => 1]);
+
+    $this->assertPaymentPlanStatus('Failed', $paymentPlan['id']);
+    $this->assertAutoRenew(1, $paymentPlan['id']);
+  }
+
+  public function testCancellingOnePlanKeepsAutoRenewOnTheOthers() {
+    $cancelledPlan = $this->createPaymentPlan('Yearly', date('Y-m-d', strtotime('+1 year')));
+    $otherPlan = $this->createPaymentPlan('Yearly', date('Y-m-d', strtotime('+1 year')));
+    $this->setAutoRenew($cancelledPlan['id'], 1);
+    $this->setAutoRenew($otherPlan['id'], 1);
+
+    $this->cancelPlanLikeTheCancelForm($cancelledPlan['id']);
+
+    $this->assertAutoRenew(0, $cancelledPlan['id']);
+    $this->assertAutoRenew(1, $otherPlan['id']);
+  }
+
+  public function testAutoRenewStaysOffWhenCancelledPlanIsActiveAgain() {
+    $paymentPlan = $this->createPaymentPlan('Yearly', date('Y-m-d', strtotime('+1 year')));
+    $this->setAutoRenew($paymentPlan['id'], 1);
+    $this->cancelPlanLikeTheCancelForm($paymentPlan['id']);
+
+    $this->forcePaymentPlanStatus($paymentPlan['id'], 'In Progress');
+    civicrm_api3('ContributionRecur', 'create', ['id' => $paymentPlan['id'], 'failure_count' => 0]);
+
+    $this->assertAutoRenew(0, $paymentPlan['id']);
+  }
+
+  public function testStaffCanTurnAutoRenewBackOnForCancelledPlan() {
+    $paymentPlan = $this->createPaymentPlan('Yearly', date('Y-m-d', strtotime('+1 year')));
+    $this->setAutoRenew($paymentPlan['id'], 1);
+    $this->cancelPlanLikeTheCancelForm($paymentPlan['id']);
+
+    $this->setAutoRenew($paymentPlan['id'], 1);
+    civicrm_api3('ContributionRecur', 'create', [
+      'id' => $paymentPlan['id'],
+      'contribution_status_id' => 'Cancelled',
+    ]);
+
+    $this->assertAutoRenew(1, $paymentPlan['id']);
+  }
+
+  public function testCancellingPlanOfNonSupportedProcessorKeepsAutoRenew() {
+    $this->createDummyPaymentProcessor();
+    $paymentPlan = $this->createPaymentPlan('Yearly', date('Y-m-d', strtotime('+1 year')), 'dummy_processor');
+    $this->setAutoRenew($paymentPlan['id'], 1);
+
+    $this->cancelPlanLikeTheCancelForm($paymentPlan['id']);
+
+    $this->assertPaymentPlanStatus('Cancelled', $paymentPlan['id']);
+    $this->assertAutoRenew(1, $paymentPlan['id']);
+  }
+
+  /**
    * Creates a payment plan with pending contributions dated today, and sets
    * its next scheduled contribution date.
    *
@@ -413,6 +518,49 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecurTest extends BaseHeadlessTe
     }
   }
 
+  /**
+   * Cancels the plan the way the Cancel Recurring Contribution form does. The
+   * form sends force_cancellation, so the pre hook doesn't work out the status
+   * from the payments.
+   */
+  private function cancelPlanLikeTheCancelForm($paymentPlanId) {
+    $_REQUEST['force_cancellation'] = $_POST['force_cancellation'] = '1';
+    try {
+      civicrm_api3('ContributionRecur', 'cancel', ['id' => $paymentPlanId]);
+    }
+    finally {
+      unset($_REQUEST['force_cancellation'], $_POST['force_cancellation']);
+    }
+  }
+
+  /**
+   * Sets auto-renew on the plan and on its lines, like the Edit form does.
+   */
+  private function setAutoRenew($paymentPlanId, $autoRenew) {
+    civicrm_api3('ContributionRecur', 'create', ['id' => $paymentPlanId, 'auto_renew' => $autoRenew]);
+    foreach ($this->getPlanLines($paymentPlanId) as $line) {
+      civicrm_api3('ContributionRecurLineItem', 'create', ['id' => $line['id'], 'auto_renew' => $autoRenew]);
+    }
+  }
+
+  private function getPlanLines($paymentPlanId) {
+    return civicrm_api3('ContributionRecurLineItem', 'get', [
+      'contribution_recur_id' => $paymentPlanId,
+      'options' => ['limit' => 0],
+    ])['values'];
+  }
+
+  private function assertAutoRenew($expected, $paymentPlanId) {
+    $planAutoRenew = civicrm_api3('ContributionRecur', 'getvalue', ['id' => $paymentPlanId, 'return' => 'auto_renew']);
+    $lines = $this->getPlanLines($paymentPlanId);
+
+    $this->assertEquals($expected, $planAutoRenew, 'Auto-renew on the plan');
+    $this->assertNotEmpty($lines);
+    foreach ($lines as $line) {
+      $this->assertEquals($expected, $line['auto_renew'], 'Auto-renew on a line of the plan');
+    }
+  }
+
   private function createDummyPaymentProcessor() {
     return civicrm_api3('PaymentProcessor', 'create', [
       'payment_processor_type_id' => 'Dummy',
@@ -463,7 +611,7 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecurTest extends BaseHeadlessTe
    */
   private function forcePaymentPlanStatus($recurringContributionId, $status) {
     CRM_Core_DAO::executeQuery('UPDATE civicrm_contribution_recur SET contribution_status_id = %1 WHERE id = %2', [
-      1 => [$this->getContributionStatusId($status), 'Integer'],
+      1 => [CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', $status), 'Integer'],
       2 => [$recurringContributionId, 'Integer'],
     ]);
   }
