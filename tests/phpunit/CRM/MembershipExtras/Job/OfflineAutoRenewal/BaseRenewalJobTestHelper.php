@@ -50,7 +50,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_BaseRenewalJobTestHelper exten
   private function createTestRollingMembershipType() {
     $this->testRollingMembershipType = MembershipTypeFabricator::fabricate(
       [
-        'name' => 'Test Rolling Membership',
+        'name' => uniqid('Test Rolling Membership '),
         'period_type' => 'rolling',
         'minimum_fee' => 120,
         'duration_interval' => 1,

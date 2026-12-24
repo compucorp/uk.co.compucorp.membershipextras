@@ -421,7 +421,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
 
     $testUpgradeMembershipType = MembershipTypeFabricator::fabricate(
       [
-        'name' => 'Test Upgrade Membership',
+        'name' => uniqid('Test Upgrade Membership '),
         'period_type' => 'rolling',
         'minimum_fee' => 100,
         'duration_interval' => 1,
@@ -479,7 +479,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
 
     $testUpgradeMembershipType = MembershipTypeFabricator::fabricate(
       [
-        'name' => 'Test Upgrade Membership',
+        'name' => uniqid('Test Upgrade Membership '),
         'period_type' => 'rolling',
         'minimum_fee' => 100,
         'duration_interval' => 1,
@@ -532,7 +532,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
     $paymentPlan = PaymentPlanOrderFabricator::fabricate($paymentPlanMembershipOrder);
 
     $testUpgradeMembershipType = MembershipTypeFabricator::fabricate([
-      'name' => 'Test Rolling Membership',
+      'name' => uniqid('Test Rolling Membership '),
       'period_type' => 'rolling',
       'minimum_fee' => 120,
       'duration_interval' => 1,
@@ -594,7 +594,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
   public function testRenewalWithMembershipFeeEqualZeroWillRenew() {
     $zeroFeeMembershipType = MembershipTypeFabricator::fabricate(
       [
-        'name' => 'Test Rolling Membership',
+        'name' => uniqid('Test Rolling Membership '),
         'period_type' => 'rolling',
         'minimum_fee' => 0,
         'duration_interval' => 1,
@@ -936,7 +936,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_SingleInstalmentPlanTest exten
     $endDateAfterRenewal = '2020-11-30';
 
     $fixedMembershipType = $this->createMembershipType([
-      'name' => 'Test Rolling Membership',
+      'name' => uniqid('Test Rolling Membership '),
       'period_type' => 'fixed',
       'minimum_fee' => 0,
       'duration_unit' => 'year',

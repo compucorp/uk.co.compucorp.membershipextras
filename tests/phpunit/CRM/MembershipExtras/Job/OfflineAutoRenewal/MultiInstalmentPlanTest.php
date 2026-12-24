@@ -446,7 +446,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultiInstalmentPlanTest extend
 
     $testUpgradeMembershipType = MembershipTypeFabricator::fabricate(
       [
-        'name' => 'Test Upgrade Membership',
+        'name' => uniqid('Test Upgrade Membership '),
         'period_type' => 'rolling',
         'minimum_fee' => 100,
         'duration_interval' => 1,
@@ -513,7 +513,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultiInstalmentPlanTest extend
 
     $testUpgradeMembershipType = MembershipTypeFabricator::fabricate(
       [
-        'name' => 'Test Upgrade Membership',
+        'name' => uniqid('Test Upgrade Membership '),
         'period_type' => 'rolling',
         'minimum_fee' => 100,
         'duration_interval' => 1,
@@ -653,7 +653,7 @@ class CRM_MembershipExtras_Job_OfflineAutoRenewal_MultiInstalmentPlanTest extend
 
     $testUpgradeMembershipType = MembershipTypeFabricator::fabricate(
       [
-        'name' => 'Test Upgrade Membership',
+        'name' => uniqid('Test Upgrade Membership '),
         'period_type' => 'rolling',
         'minimum_fee' => 100,
         'duration_interval' => 1,
