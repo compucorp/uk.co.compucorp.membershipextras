@@ -5,6 +5,10 @@
  *
  * Staff choose them on the Payment Plan Settings page, because a site can have
  * its own status for it next to core's Cancelled and Deceased.
+ *
+ * The statuses are read from the table, not with APIv4: the upgrade steps also
+ * run on sites where CiviMember is off, and the MembershipStatus entity doesn't
+ * exist there.
  */
 class CRM_MembershipExtras_Service_CancelledMembershipStatus {
 
@@ -48,14 +52,13 @@ class CRM_MembershipExtras_Service_CancelledMembershipStatus {
    *   Labels, keyed by status ID.
    */
   public static function getOptions(): array {
-    return \Civi\Api4\MembershipStatus::get(FALSE)
-      ->addSelect('id', 'label')
-      ->addWhere('is_active', '=', TRUE)
-      ->addWhere('name', 'NOT IN', self::NEVER_CANCELLED_NAMES)
-      ->addOrderBy('weight')
+    return CRM_Utils_SQL_Select::from('civicrm_membership_status')
+      ->select('id, label')
+      ->where('is_active = 1')
+      ->where('name NOT IN (@names)', ['@names' => self::NEVER_CANCELLED_NAMES])
+      ->orderBy('weight')
       ->execute()
-      ->indexBy('id')
-      ->column('label');
+      ->fetchMap('id', 'label');
   }
 
   /**
@@ -71,12 +74,14 @@ class CRM_MembershipExtras_Service_CancelledMembershipStatus {
    * @return int[]
    */
   private static function getDefaultIDs(): array {
-    return \Civi\Api4\MembershipStatus::get(FALSE)
-      ->addSelect('id')
-      ->addWhere('name', 'IN', self::DEFAULT_NAMES)
-      ->addOrderBy('id')
+    $statuses = CRM_Utils_SQL_Select::from('civicrm_membership_status')
+      ->select('id')
+      ->where('name IN (@names)', ['@names' => self::DEFAULT_NAMES])
+      ->orderBy('id')
       ->execute()
-      ->column('id');
+      ->fetchAll();
+
+    return array_map('intval', array_column($statuses, 'id'));
   }
 
   /**
