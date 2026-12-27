@@ -319,18 +319,23 @@ class CRM_MembershipExtras_Form_RecurringContribution_RemoveLineItems extends CR
 
     $lineItem = [];
     try {
-      $apiResponse = civicrm_api3('LineItem', 'get', [
+      $params = [
         'sequential' => 1,
         'entity_table' => $this->recurringLineItemData['entity_table'],
         'contribution_id' => $contributionID,
         'entity_id' => $entityID,
-        'price_field_id' => $this->recurringLineItemData['price_field_id'],
-        'price_field_value_id' => $this->recurringLineItemData['price_field_value_id'],
         'financial_type_id' => $this->recurringLineItemData['financial_type_id'],
         'qty' => $this->recurringLineItemData['qty'],
         'unit_price' => $this->recurringLineItemData['unit_price'],
         'options' => ['limit' => 1],
-      ]);
+      ];
+      // The price option of a membership differs from the plan's one when its type
+      // was changed after the plan was made.
+      if ($this->recurringLineItemData['entity_table'] !== 'civicrm_membership') {
+        $params['price_field_id'] = $this->recurringLineItemData['price_field_id'];
+        $params['price_field_value_id'] = $this->recurringLineItemData['price_field_value_id'];
+      }
+      $apiResponse = civicrm_api3('LineItem', 'get', $params);
       if ($apiResponse['count'] > 0) {
         $lineItem = $apiResponse['values'][0];
       }
