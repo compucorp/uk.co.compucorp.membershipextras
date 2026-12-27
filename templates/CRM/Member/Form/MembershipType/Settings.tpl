@@ -136,7 +136,8 @@
       <br/>
       <span class="description">
         {ts}Define how the fee of the first year will be calculated for those paying annually.{/ts}
-        {help id="membership_type_annual_pro_rata_calculation" file="CRM/Member/Form/MembershipType/Settings.hlp"}
+        {capture assign=calcTitle}{ts}Annual Pro-rata calculation{/ts}{/capture}
+        {help id="membership_type_annual_pro_rata_calculation" file="CRM/Member/Form/MembershipType/Settings.hlp" title=$calcTitle}
       </span>
     </td>
   </tr>
@@ -147,7 +148,8 @@
     <td>{$form.membership_type_annual_pro_rata_skip.html}
       <br/>
       <span class="description">
-          {help id="membership_type_annual_pro_rata_skip" file="CRM/Member/Form/MembershipType/Settings.hlp"}
+          {capture assign=skipTitle}{ts}Skip Annual Pro-rata calculation{/ts}{/capture}
+          {help id="membership_type_annual_pro_rata_skip" file="CRM/Member/Form/MembershipType/Settings.hlp" title=$skipTitle}
       </span>
     </td>
   </tr>
