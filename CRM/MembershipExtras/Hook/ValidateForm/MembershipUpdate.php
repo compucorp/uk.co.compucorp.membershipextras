@@ -1,4 +1,6 @@
 <?php
+
+use CRM_MembershipExtras_Helper_MembershipPaymentPlan as MembershipPaymentPlan;
 use CRM_MembershipExtras_Service_SupportedPaymentProcessors as SupportedPaymentProcessors;
 
 /**
@@ -66,15 +68,11 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdate {
   private function isPaymentPlan() {
     $contribution = $this->getLastMembershipPayment();
 
-    if (empty($contribution['contribution_id.contribution_recur_id'])) {
+    if (empty($contribution['contribution_id.contribution_recur_id']) || MembershipPaymentPlan::isCancelled((int) $this->form->_id)) {
       return FALSE;
     }
 
     $recurringContribution = $this->getRecurringContribution($contribution['contribution_id.contribution_recur_id']);
-    if ($this->isCancelled($recurringContribution)) {
-      return FALSE;
-    }
-
     $processorID = CRM_Utils_Array::value('payment_processor_id', $recurringContribution);
     $isSupportedPaymentPlan = SupportedPaymentProcessors::isSupportedPaymentProcessor($processorID);
 
@@ -132,12 +130,6 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdate {
     return civicrm_api3('ContributionRecur', 'getsingle', [
       'id' => $recurringContributionID,
     ]);
-  }
-
-  private function isCancelled(array $recurringContribution): bool {
-    $cancelledStatusID = CRM_Core_PseudoConstant::getKey('CRM_Contribute_BAO_ContributionRecur', 'contribution_status_id', 'Cancelled');
-
-    return (int) ($recurringContribution['contribution_status_id'] ?? 0) === (int) $cancelledStatusID;
   }
 
   /**

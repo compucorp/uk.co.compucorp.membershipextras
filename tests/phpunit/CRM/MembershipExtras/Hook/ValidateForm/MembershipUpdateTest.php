@@ -1,6 +1,7 @@
 <?php
 
 use CRM_MembershipExtras_Test_Entity_PaymentPlanMembershipOrder as PaymentPlanMembershipOrder;
+use CRM_MembershipExtras_Test_Fabricator_Contact as ContactFabricator;
 use CRM_MembershipExtras_Test_Fabricator_MembershipType as MembershipTypeFabricator;
 use CRM_MembershipExtras_Test_Fabricator_PaymentPlanOrder as PaymentPlanOrderFabricator;
 
@@ -45,6 +46,41 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdateTest extends BaseHe
     return [['Pending'], ['In Progress'], ['Overdue'], ['Completed'], ['Failed'], 'no status' => [NULL]];
   }
 
+  public function testMembershipTypeCanBeChangedAfterARenewedPlanWasCancelled() {
+    $contactID = $this->createContact();
+    $membershipID = $this->createMembershipOnPlan('Completed', $contactID);
+    $this->assertSame($membershipID, $this->createMembershipOnPlan('Cancelled', $contactID));
+
+    $errors = $this->validateTypeChange($membershipID, $this->otherMembershipType['id']);
+
+    $this->assertSame([], $errors);
+  }
+
+  /**
+   * The member was on a plan that was cancelled, and is now on one that was
+   * created before it. The last contribution is still from the cancelled plan.
+   */
+  public function testMembershipTypeCannotBeChangedWhenThePlanItIsOnNowIsInProgress() {
+    $contactID = $this->createContact();
+    $membershipID = $this->createMembershipOnPlan('In Progress', $contactID);
+    $currentPlanID = $this->getPlanID($membershipID);
+    $this->createMembershipOnPlan('Cancelled', $contactID);
+    CRM_Core_DAO::executeQuery("UPDATE civicrm_membership SET contribution_recur_id = {$currentPlanID} WHERE id = {$membershipID}");
+
+    $errors = $this->validateTypeChange($membershipID, $this->otherMembershipType['id']);
+
+    $this->assertStringContainsString('part of an ongoing payment plan', $errors['membership_type_id']);
+  }
+
+  public function testMembershipTypeCanBeChangedAfterARecurringContributionWithoutPlanLinesWasCancelled() {
+    $membershipID = $this->createMembershipOnPlan('Cancelled');
+    CRM_Core_DAO::executeQuery('DELETE FROM membershipextras_subscription_line');
+
+    $errors = $this->validateTypeChange($membershipID, $this->otherMembershipType['id']);
+
+    $this->assertSame([], $errors);
+  }
+
   public function testOtherChangesAreAllowedWhileThePlanIsInProgress() {
     $errors = $this->validateTypeChange($this->createMembershipOnPlan('In Progress'), $this->membershipType['id']);
 
@@ -61,13 +97,24 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdateTest extends BaseHe
     return $errors;
   }
 
-  private function createMembershipOnPlan(?string $planStatus): int {
+  private function createContact(): int {
+    return (int) ContactFabricator::fabricate()['id'];
+  }
+
+  /**
+   * Creates a payment plan for a membership.
+   *
+   * A contact who already has the membership keeps it, and the new plan pays
+   * for it from now on, as when a plan is renewed.
+   */
+  private function createMembershipOnPlan(?string $planStatus, ?int $contactID = NULL): int {
     $priceFieldValue = civicrm_api3('PriceFieldValue', 'get', [
       'sequential' => 1,
       'membership_type_id' => $this->membershipType['id'],
       'options' => ['limit' => 1],
     ])['values'][0];
     $order = new PaymentPlanMembershipOrder();
+    $order->contactId = $contactID ?? $this->createContact();
     $order->paymentPlanFrequency = 'Monthly';
     $order->lineItems[] = [
       'entity_table' => 'civicrm_membership',
@@ -79,8 +126,8 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdateTest extends BaseHe
       'line_total' => $priceFieldValue['amount'],
       'financial_type_id' => 'Member Dues',
     ];
-    $planID = PaymentPlanOrderFabricator::fabricate($order)['id'];
-    $membershipID = (int) civicrm_api3('Membership', 'getvalue', ['return' => 'id', 'contribution_recur_id' => $planID]);
+    $planID = (int) PaymentPlanOrderFabricator::fabricate($order)['id'];
+    $membershipID = (int) civicrm_api3('Membership', 'getvalue', ['return' => 'id', 'contact_id' => $order->contactId]);
 
     // With SQL, because the extension works the status out again when a plan is
     // saved. A cancellation also detaches the membership from the plan.
@@ -91,6 +138,10 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdateTest extends BaseHe
     }
 
     return $membershipID;
+  }
+
+  private function getPlanID(int $membershipID): int {
+    return (int) civicrm_api3('Membership', 'getvalue', ['return' => 'contribution_recur_id', 'id' => $membershipID]);
   }
 
   private function createMembershipType(string $name): array {
