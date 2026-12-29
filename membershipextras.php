@@ -225,6 +225,14 @@ function membershipextras_civicrm_buildForm($formName, &$form) {
 
   }
 
+  if (
+    ($formName === 'CRM_Member_Form_Membership' && ($form->getAction() & CRM_Core_Action::UPDATE))
+    || ($formName === 'CRM_Member_Form_MembershipRenewal' && ($form->getAction() & CRM_Core_Action::RENEW))
+  ) {
+    $cancelAutoRenewLink = new CRM_MembershipExtras_Hook_BuildForm_CancelAutoRenewLink($form);
+    $cancelAutoRenewLink->buildForm();
+  }
+
   if ($formName === 'CRM_Member_Form_MembershipStatus') {
     $membershipStatusHook = new CRM_MembershipExtras_Hook_BuildForm_MembershipStatus();
     $membershipStatusHook->buildForm($form);
