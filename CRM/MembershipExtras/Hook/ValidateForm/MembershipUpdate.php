@@ -1,4 +1,6 @@
 <?php
+
+use CRM_MembershipExtras_Helper_MembershipPaymentPlan as MembershipPaymentPlan;
 use CRM_MembershipExtras_Service_SupportedPaymentProcessors as SupportedPaymentProcessors;
 
 /**
@@ -55,6 +57,9 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdate {
   /**
    * Checks if the membership was paid for with a payment plan.
    *
+   * A Cancelled plan doesn't count. Its instalments can't be managed any more,
+   * so the membership type can only be changed on the membership.
+   *
    * @return bool
    *   TRUE if membership is part of a payment plan, FALSE otherwise.
    *
@@ -63,7 +68,7 @@ class CRM_MembershipExtras_Hook_ValidateForm_MembershipUpdate {
   private function isPaymentPlan() {
     $contribution = $this->getLastMembershipPayment();
 
-    if (empty($contribution['contribution_id.contribution_recur_id'])) {
+    if (empty($contribution['contribution_id.contribution_recur_id']) || MembershipPaymentPlan::isCancelled((int) $this->form->_id)) {
       return FALSE;
     }
 

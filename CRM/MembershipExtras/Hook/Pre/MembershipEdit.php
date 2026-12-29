@@ -1,5 +1,6 @@
 <?php
 
+use CRM_MembershipExtras_Helper_MembershipPaymentPlan as MembershipPaymentPlan;
 use CRM_MembershipExtras_Hook_Config_OrderCompletion as OrderCompletion;
 use CRM_MembershipExtras_Service_MembershipEndDateCalculator as MembershipEndDateCalculator;
 use CRM_MembershipExtras_Service_SupportedPaymentProcessors as SupportedPaymentProcessors;
@@ -62,7 +63,9 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
       }
     }
 
-    if ($this->isSupportedPaymentPlanMembership()) {
+    // Nothing renews a membership that was kept after its plan was cancelled, so
+    // staff choose its start date themselves.
+    if ($this->isSupportedPaymentPlanMembership() && !MembershipPaymentPlan::isCancelled((int) $this->id)) {
       $this->verifyMembershipStartDate();
     }
   }
@@ -207,7 +210,7 @@ class CRM_MembershipExtras_Hook_Pre_MembershipEdit {
       'id' => $recContributionID,
     ])['values'][0];
 
-    $isSupportedPaymentProcessor = SupportedPaymentProcessors::isSupportedPaymentProcessor($recurringContribution['payment_processor_id']);
+    $isSupportedPaymentProcessor = SupportedPaymentProcessors::isSupportedPaymentProcessor($recurringContribution['payment_processor_id'] ?? NULL);
     if ($isSupportedPaymentProcessor) {
       return TRUE;
     }
