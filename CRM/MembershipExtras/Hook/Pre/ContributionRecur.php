@@ -1,5 +1,6 @@
 <?php
 
+use CRM_MembershipExtras_Service_RecurringContributionCancellation_Processor as CancellationProcessor;
 use CRM_MembershipExtras_Service_SupportedPaymentProcessors as SupportedPaymentProcessors;
 use CRM_MembershipExtras_Service_PaymentPlanStatusCalculator as PaymentPlanStatusCalculator;
 use CRM_MembershipExtras_Helper_RecurringContributionHelper as RecurringContributionHelper;
@@ -83,12 +84,16 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecur {
       $this->keepPaymentPlanCancelled();
     }
 
-    $forceCancellation = (bool) CRM_Utils_Request::retrieve('force_cancellation', 'String');
     if ($this->operation == 'edit' && $isSupportedPaymentPlan
-      && RecurringContributionHelper::isRecurringContributionLinkedToMembership($this->recurringContribution['id']) && !$forceCancellation
+      && RecurringContributionHelper::isRecurringContributionLinkedToMembership($this->recurringContribution['id']) && !$this->isBeingCancelled()
     ) {
       $this->rectifyPaymentPlanStatus();
     }
+  }
+
+  private function isBeingCancelled(): bool {
+    return CancellationProcessor::isCancelling((int) $this->recurringContribution['id'])
+      || (bool) CRM_Utils_Request::retrieve('force_cancellation', 'String');
   }
 
   private function calculateCycleDay() {
@@ -135,7 +140,7 @@ class CRM_MembershipExtras_Hook_Pre_ContributionRecur {
     // Plan statuses come from the recurring contribution status options, not
     // the contribution ones (CIVIMM-593).
     $planStatuses = CRM_Contribute_BAO_ContributionRecur::buildOptions('contribution_status_id', 'validate');
-    $currentStatus = $planStatuses[$this->recurringContribution['contribution_status_id']] ?? NULL;
+    $currentStatus = $planStatuses[$this->recurringContribution['contribution_status_id'] ?? 0] ?? NULL;
     $newStatus = $planStatuses[$this->params['contribution_status_id']] ?? $this->params['contribution_status_id'];
 
     return $currentStatus === 'Cancelled' && $newStatus === PaymentPlanStatusCalculator::CONTRIBUTION_STATUS_COMPLETED;

@@ -3,8 +3,8 @@
 use CRM_MembershipExtras_Setup_Manage_AbstractManager as AbstractManager;
 
 /**
- * Managing 'Update Payment Plan Next Period' and 'Update Payment Plan Current Period'
- * activity types.
+ * Managing 'Update Payment Plan Next Period', 'Update Payment Plan Current Period'
+ * and 'Payment Plan Cancelled' activity types.
  */
 class CRM_MembershipExtras_Setup_Manage_PaymentPlanActivityTypes extends AbstractManager {
 
@@ -15,6 +15,7 @@ class CRM_MembershipExtras_Setup_Manage_PaymentPlanActivityTypes extends Abstrac
     $optionValues = [
       ['name' => 'update_payment_plan_next_period', 'label' => 'Update Payment Plan Next Period'],
       ['name' => 'update_payment_plan_current_period', 'label' => 'Update Payment Plan Current Period'],
+      ['name' => 'cancel_payment_plan', 'label' => 'Payment Plan Cancelled'],
     ];
     foreach ($optionValues as $optionValue) {
       $result = civicrm_api3('OptionValue', 'get', [
@@ -40,7 +41,7 @@ class CRM_MembershipExtras_Setup_Manage_PaymentPlanActivityTypes extends Abstrac
     civicrm_api3('OptionValue', 'get', [
       'option_group_id' => 'activity_type',
       'name' => [
-        'IN' => ['update_payment_plan_next_period', 'update_payment_plan_current_period'],
+        'IN' => ['update_payment_plan_next_period', 'update_payment_plan_current_period', 'cancel_payment_plan'],
       ],
       'api.OptionValue.delete' => ['id' => '$value.id'],
     ]);
@@ -59,6 +60,12 @@ class CRM_MembershipExtras_Setup_Manage_PaymentPlanActivityTypes extends Abstrac
     civicrm_api3('OptionValue', 'get', [
       'option_group_id' => 'activity_type',
       'name' => 'update_payment_plan_current_period',
+      'api.OptionValue.create' => ['id' => '$value.id', 'is_active' => $status],
+    ]);
+
+    civicrm_api3('OptionValue', 'get', [
+      'option_group_id' => 'activity_type',
+      'name' => 'cancel_payment_plan',
       'api.OptionValue.create' => ['id' => '$value.id', 'is_active' => $status],
     ]);
   }
