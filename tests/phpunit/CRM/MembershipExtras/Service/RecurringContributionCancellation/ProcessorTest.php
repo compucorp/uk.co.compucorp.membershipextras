@@ -143,6 +143,45 @@ class CRM_MembershipExtras_Service_RecurringContributionCancellation_ProcessorTe
     $this->assertSame('Cancelled', $this->getPlan($planID)['contribution_status_id:name']);
   }
 
+  /**
+   * An instalment that was already submitted to GoCardless or added to a Direct
+   * Debit batch can still be collected. Both record the payment as is done here.
+   *
+   * @dataProvider provideAnswers
+   */
+  public function testPaymentThatArrivesAfterwardsIsRecorded(string $reason, string $instalments) {
+    $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
+    $contributionID = \Civi\Api4\Contribution::get(FALSE)->addWhere('contribution_recur_id', '=', $planID)->addOrderBy('id')->execute()->first()['id'];
+    $this->cancel($planID, new Answers($reason, Answers::END_DATE_KEEP, NULL, $instalments));
+    $membership = $this->getMembership($this->getMembershipIDsOnPlan($planID)[0]);
+
+    civicrm_api3('Payment', 'create', ['contribution_id' => $contributionID, 'total_amount' => 10, 'payment_instrument_id' => 'EFT']);
+
+    $contribution = \Civi\Api4\Contribution::get(FALSE)
+      ->addSelect('contribution_status_id:name', 'paid_amount')
+      ->addWhere('id', '=', $contributionID)
+      ->execute()
+      ->single();
+    $this->assertSame('Completed', $contribution['contribution_status_id:name']);
+    $this->assertEquals(10, $contribution['paid_amount']);
+    $this->assertSame('Cancelled', $this->getPlan($planID)['contribution_status_id:name']);
+    $this->assertSame($membership, $this->getMembership($membership['id']));
+    $activities = \Civi\Api4\Activity::get(FALSE)
+      ->addWhere('activity_type_id:name', '=', CRM_MembershipExtras_Service_LatePaymentActivity::ACTIVITY_TYPE)
+      ->addWhere('source_record_id', '=', $contributionID)
+      ->execute();
+    $this->assertCount(1, $activities, 'Staff are told, so that they can refund it');
+  }
+
+  public function provideAnswers(): array {
+    return [
+      'member leaving, instalments cancelled' => [Answers::REASON_LEAVING, Answers::INSTALMENTS_CANCEL],
+      'member leaving, instalments left open' => [Answers::REASON_LEAVING, Answers::INSTALMENTS_LEAVE],
+      'member paying another way, instalments cancelled' => [Answers::REASON_PAY_ANOTHER_WAY, Answers::INSTALMENTS_CANCEL],
+      'member paying another way, instalments left open' => [Answers::REASON_PAY_ANOTHER_WAY, Answers::INSTALMENTS_LEAVE],
+    ];
+  }
+
   public function testUnpaidTestInstalmentsAreCancelledToo() {
     $planID = $this->createPlan($this->createContact(), [$this->createMembershipType()]);
     CRM_Core_DAO::executeQuery("UPDATE civicrm_contribution SET is_test = 1 WHERE contribution_recur_id = {$planID}");
