@@ -73,7 +73,7 @@ class CRM_MembershipExtras_API_PaymentSchedule_PriceValues extends CRM_Membershi
     }
 
     if (empty($this->membershipTypes)) {
-      throw  new CRM_Core_Exception(ts('At least one price field items must be of type membership'));
+      throw new CRM_Core_Exception(ts('At least one price field items must be of type membership'));
     }
   }
 
